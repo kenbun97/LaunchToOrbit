@@ -9,7 +9,7 @@ FUNCTION SetThrottle {
     
     SET target_throttle TO MAX(0, MIN(1, target_throttle)).
     SET THROTTLE_STATE["TARGET"] TO target_throttle.
-    SET SHIP:CONTROL:MAINTHROTTLE TO target_throttle.
+    LOCK THROTTLE TO target_throttle.
     SET THROTTLE_STATE["CURRENT"] TO target_throttle.
 }
 
@@ -17,23 +17,23 @@ FUNCTION RampThrottle {
     PARAMETER target_throttle, rate.
     
     SET target_throttle TO MAX(0, MIN(1, target_throttle)).
-    LOCAL current IS THROTTLE_STATE["CURRENT"].
+    LOCAL _current IS THROTTLE_STATE["CURRENT"].
     LOCAL step IS rate.
     
-    IF current < target_throttle {
-        SET THROTTLE_STATE["CURRENT"] TO MIN(target_throttle, current + step).
-    } ELSE IF current > target_throttle {
-        SET THROTTLE_STATE["CURRENT"] TO MAX(target_throttle, current - step).
+    IF _current < target_throttle {
+        SET THROTTLE_STATE["CURRENT"] TO MIN(target_throttle, _current + step).
+    } ELSE IF _current > target_throttle {
+        SET THROTTLE_STATE["CURRENT"] TO MAX(target_throttle, _current - step).
     }
     
-    SET SHIP:CONTROL:MAINTHROTTLE TO THROTTLE_STATE["CURRENT"].
+    LOCK THROTTLE TO THROTTLE_STATE["CURRENT"].
     RETURN THROTTLE_STATE["CURRENT"].
 }
 
 FUNCTION GetThrottleStatus {
     RETURN LEXICON(
         "COMMAND", THROTTLE_STATE["CURRENT"],
-        "ACTUAL", SHIP:CONTROL:MAINTHROTTLE,
+        "ACTUAL", THROTTLE,
         "TOTAL_THRUST", SHIP:THRUST,
         "TOTAL_THRUST_AVAILABLE", SHIP:MAXTHRUST
     ).

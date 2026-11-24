@@ -41,10 +41,3 @@ FUNCTION DisplayAbortScreen {
     PRINT "Disengaging autopilot...".
     PRINT "Flushing telemetry...".
 }
-
-FUNCTION UpdateTelemetryDisplay {
-    PARAMETER current_altitude, current_velocity, _apoapsis, _periapsis, state.
-    
-    PRINT "".
-    PRINT "ALT: " + ROUND(current_altitude, 0) + " m | VEL: " + ROUND(current_velocity, 1) + " m/s | AP: " + ROUND(_apoapsis, 0) + " m | PE: " + ROUND(_periapsis, 0) + " m | STATE: " + state.
-}

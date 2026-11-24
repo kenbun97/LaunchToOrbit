@@ -1,5 +1,6 @@
 GLOBAL TELEMETRY_FILE IS 0.
 GLOBAL TELEMETRY_FILENAME IS "".
+GLOBAL TELEMETRY_STATUS IS "INACTIVE".
 
 FUNCTION PadTwoDigits {
     PARAMETER number.
@@ -40,6 +41,7 @@ FUNCTION WriteTelemetryBuffer {
     }
     
     LOCAL buffer IS GetTelemetryBuffer().
+    SET TELEMETRY_STATUS TO "RECORDING".
     
     FOR sample IN buffer {
         LOCAL line IS sample["UT"] + "," + sample["MET"] + "," + sample["VESSEL_NAME"] + "," + sample["GUIDANCE_STATE"] + "," + sample["WAYPOINT_INDEX"].
@@ -68,6 +70,7 @@ FUNCTION WriteTelemetryBuffer {
 }
 
 FUNCTION CloseTelemetryFile {
+    SET TELEMETRY_STATUS TO "INACTIVE".
     IF TELEMETRY_FILE <> 0 {
         WriteTelemetryBuffer().
         TELEMETRY_FILE:CLOSE().

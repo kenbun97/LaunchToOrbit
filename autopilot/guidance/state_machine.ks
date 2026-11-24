@@ -59,14 +59,24 @@ FUNCTION UpdateState {
         }
     }
     ELSE IF GUIDANCE_STATE = "APOAPSIS_TARGETING" {
-        IF SHIP:CONTROL:MAINTHROTTLE <= 0.01 {
+        IF THROTTLE <= 0.01 {
             StateTransition("COAST_TO_APOAPSIS").
         }
     }
     ELSE IF GUIDANCE_STATE = "COAST_TO_APOAPSIS" {
         LOCAL time_to_apoapsis IS SHIP:ORBIT:ETA:APOAPSIS.
-        IF time_to_apoapsis <= DEFAULTS["COAST_TO_APOAPSIS_THRESHOLD"] OR SHIP:APOAPSIS >= SHIP:ALTITUDE {
-            StateTransition("ORBITAL_INSERTION").
+        LOCAL target_periapsis IS DEFAULTS["TARGET_PERIAPSIS"].
+        LOCAL burn_start_time IS EstimateCircularizationBurnTime(target_periapsis).
+        
+        // No time left for an orbital burn
+        IF ((time_to_apoapsis / burn_start_time) < 0.9) {
+            StateTransition("ABORTING").
+        }
+
+        IF burn_start_time > 0 {
+            IF time_to_apoapsis <= burn_start_time {
+                StateTransition("ORBITAL_INSERTION").
+            }
         }
     }
     ELSE IF GUIDANCE_STATE = "ORBITAL_INSERTION" {
@@ -90,7 +100,7 @@ FUNCTION IsOrbitValid {
     LOCAL apo_error IS ABS(SHIP:APOAPSIS - MISSION_CONFIG["TARGET_APOAPSIS"]).
     LOCAL peri_error IS ABS(SHIP:PERIAPSIS - MISSION_CONFIG["TARGET_PERIAPSIS"]).
     LOCAL inc_error IS ABS(SHIP:ORBIT:INCLINATION - MISSION_CONFIG["TARGET_INCLINATION"]).
-    LOCAL raan_error IS ABS(SHIP:ORBIT:LONGAN - MISSION_CONFIG["TARGET_RAAN"]).
+    LOCAL raan_error IS ABS(SHIP:ORBIT:LAN - MISSION_CONFIG["TARGET_RAAN"]).
     LOCAL arg_error IS ABS(SHIP:ORBIT:ARGUMENTOFPERIAPSIS - MISSION_CONFIG["TARGET_ARG_OF_PERIAPSIS"]).
     
     RETURN apo_error <= DEFAULTS["APOAPSIS_TOLERANCE"] AND 

@@ -4,6 +4,11 @@ GLOBAL TELEMETRY_DATA IS LEXICON(
     "BUFFER", LIST()
 ).
 
+GLOBAL MEASURED_PITCH IS 0.
+GLOBAL MEASURED_HEADING IS 0.
+GLOBAL MEASURED_ROLL IS 0.
+GLOBAL MEASURED_THRUST IS 0.
+
 FUNCTION InitTelemetrySystem {
     SET TELEMETRY_DATA["SAMPLE_INTERVAL"] TO 1.0 / DEFAULTS["LOOP_FREQUENCY"].
     SET TELEMETRY_DATA["BUFFER"] TO LIST().
@@ -19,7 +24,6 @@ FUNCTION CollectTelemetrySample {
     
     SET TELEMETRY_DATA["LAST_SAMPLE_TIME"] TO current_time.
     LOCAL velocity_vector IS SHIP:VELOCITY:ORBIT.
-    LOCAL measured_pitch IS ARCSIN(MAX(-1, MIN(1, VDOT(SHIP:FACING:FOREVECTOR, SHIP:UP:VECTOR)))).
     // Calculate horizon-relative roll.
     // At a vertical attitude, horizon-relative roll is undefined.
     LOCAL forward_vector IS SHIP:FACING:FOREVECTOR.
@@ -29,15 +33,6 @@ FUNCTION CollectTelemetrySample {
 
     LOCAL projected_up IS local_up
         - forward_vector * VDOT(local_up, forward_vector).
-
-    LOCAL measured_roll IS -999.
-
-    IF projected_up:MAG > 0.000001 {
-        SET measured_roll TO ARCTAN2(
-            VDOT(right_vector, projected_up),
-            VDOT(top_vector, projected_up)
-        ).
-    }
 
     // Count engines currently producing thrust.
     LOCAL engines IS LIST().
@@ -50,6 +45,17 @@ FUNCTION CollectTelemetrySample {
         }
     }
 
+    LOCAL east IS VCRS(local_up, SHIP:NORTH:VECTOR).
+    LOCAL trig_x IS VDOT(SHIP:NORTH:VECTOR, forward_vector).
+    LOCAL trig_y IS VDOT(east, forward_vector).
+    LOCAL hdg IS ARCTAN2(trig_y, trig_x).
+    IF hdg < 0 { SET hdg TO (360+hdg). }
+
+    SET MEASURED_PITCH TO ARCSIN(MAX(-1, MIN(1, VDOT(forward_vector, local_up)))).
+    SET MEASURED_HEADING TO hdg.
+    SET MEASURED_ROLL TO SHIP:FACING:ROLL.
+    SET MEASURED_THRUST TO SHIP:MAXTHRUST * throttle.
+
     // Stock KSP: atmosphere rotates with the surface and has no wind.
     LOCAL air_speed IS SHIP:VELOCITY:SURFACE:MAG.
     LOCAL dynamic_pressure_pa IS SHIP:Q * 101325.
@@ -61,8 +67,7 @@ FUNCTION CollectTelemetrySample {
         SET air_density TO 2 * dynamic_pressure_pa / (air_speed ^ 2).
     }
 
-    LOCAL total_thrust IS SHIP:THRUST.
-    LOCAL approximate_thrust_vector IS forward_vector * total_thrust.
+    LOCAL approximate_thrust_vector IS forward_vector * MEASURED_THRUST.
 
 
     LOCAL sample IS LEXICON(
@@ -85,12 +90,12 @@ FUNCTION CollectTelemetrySample {
         "TARGET_HEADING", TARGET_HEADING,
         "MEASURED_HEADING", SHIP:HEADING,
         "TARGET_PITCH", TARGET_PITCH,
-        "MEASURED_PITCH", measured_pitch,
+        "MEASURED_PITCH", MEASURED_PITCH,
         "TARGET_ROLL", TARGET_ROLL,
-        "MEASURED_ROLL", measured_roll,
-        "THROTTLE_COMMAND", SHIP:CONTROL:MAINTHROTTLE,
-        "THROTTLE_ACTUAL", SHIP:CONTROL:MAINTHROTTLE,
-        "TOTAL_THRUST", total_thrust,
+        "MEASURED_ROLL", MEASURED_ROLL,
+        "THROTTLE_COMMAND", throttle,
+        "THROTTLE_ACTUAL", throttle,
+        "TOTAL_THRUST", MEASURED_THRUST,
         "THRUST_X", approximate_thrust_vector:X,
         "THRUST_Y", approximate_thrust_vector:Y,
         "THRUST_Z", approximate_thrust_vector:Z,
