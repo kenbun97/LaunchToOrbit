@@ -1,0 +1,726 @@
+# Project Specification: Autonomous Rocket Launch and Orbital Insertion Autopilot for KSP 1 (kOS)
+
+## 1. Project Overview
+
+Develop a modular, autonomous rocket autopilot for Kerbal Space Program 1 using the kOS (Kerbal Operating System) scripting environment and KerboScript.
+
+The goal is to create a reusable autopilot capable of launching different rocket designs from the surface of any celestial body, executing a gravity turn, and inserting the vessel into a user-specified orbit.
+
+The system should eventually be capable of optimizing launch trajectories to minimize fuel consumption across different rocket designs. However, the initial implementation should focus on reliable guidance, control, staging, and telemetry rather than trajectory optimization.
+
+The autopilot must be designed to work with a wide variety of rockets, including:
+- Single-stage and multistage rockets.
+- Rockets with liquid-fuel engines.
+- Rockets with solid rocket boosters.
+- Rockets with multiple engines operating simultaneously.
+- Rockets with parallel boosters that must be discarded while the central core continues operating.
+- Rockets with complex staging and fuel-crossfeed arrangements.
+
+**Target environment:** KSP 1 with kOS. Verify the actual installed kOS version and its supported syntax and APIs before implementing any functionality.
+
+Do not assume that an API exists merely because it seems reasonable. Check the kOS documentation or provide a clearly identified implementation limitation if an interface cannot be verified.
+
+---
+
+# 2. Mission Configuration and User Interface
+
+Before launch, the user should be able to configure the mission through a kOS interface.
+
+### Target orbit
+
+The user must be able to specify:
+
+- Target periapsis altitude.
+- Target apoapsis altitude.
+- Target inclination.
+- Longitude of the ascending node (RAAN/LAN).
+- Argument of periapsis.
+
+Altitudes should be entered relative to the celestial body's surface, not as orbital radii.
+
+The autopilot must support any active celestial body, rather than assuming Kerbin.
+
+### Gravity turn configuration
+
+The user should be able to configure:
+
+- Gravity-turn aggressiveness: 0–1.
+- Number of gravity-turn waypoints: 10–1000.
+
+Gravity-turn aggressiveness controls the altitude at which the gravity-turn transition begins.
+
+A value of 0 should produce the earliest transition, while 1 should produce the latest transition. The exact altitude mapping should be configurable and documented.
+
+The gravity turn should use smooth interpolation rather than abrupt changes in attitude.
+
+A quintic smoothstep function is a suitable starting point:
+
+S(s) = 10s^3 - 15s^4 + 6s^5
+
+where s is normalized between 0 and 1.
+
+Waypoints should be distributed by altitude, and the guidance system should interpolate between them based on current altitude.
+
+### Interface states
+
+The UI should have two primary states:
+
+**Prelaunch configuration**
+- Allow mission parameters to be edited.
+- Display the active celestial body.
+- Display the target orbit.
+- Show whether preflight checks have passed.
+- Provide a launch command.
+
+**Flight interface**
+- Lock mission configuration once the flight begins.
+- Display current telemetry and guidance information.
+- Display the current guidance phase.
+- Display the current and target orbital parameters.
+- Display the current waypoint and next waypoint.
+- Provide a dedicated ABORT button.
+
+The flight interface should eventually include a plot of the planned trajectory and actual trajectory.
+
+---
+
+# 3. Launch Window and Orbital Plane Alignment
+
+The autopilot must calculate when the launch site will rotate into the target orbital plane.
+
+If the target orbital plane does not currently align with the launch site, the autopilot should wait for an appropriate launch window.
+
+Requirements:
+
+1. Determine the target orbital plane from inclination and RAAN/LAN.
+2. Calculate the appropriate ascending or descending crossing of the launch site.
+3. Select the appropriate crossing automatically.
+4. Account for the rotation of the celestial body.
+5. Calculate the time until the launch site reaches the target orbital plane.
+6. Time warp until approximately 10 seconds before the launch window.
+7. Return to normal time acceleration for the final launch countdown.
+8. Launch when the alignment conditions are satisfied.
+
+Do not assume that every target inclination or orbital plane is directly achievable from every launch site.
+
+Validate the launch geometry and report infeasible or poorly conditioned configurations.
+
+Pay particular attention to the reference frame and coordinate conventions used by kOS. Verify all transformations rather than assuming that conventional aerospace coordinate formulas directly match kOS vectors.
+
+---
+
+# 4. Guidance Architecture
+
+Use a two-layer guidance and control architecture.
+
+## Outer layer: Guidance
+
+The guidance system determines what the rocket should do.
+
+It should produce:
+- Desired inertial pointing direction.
+- Desired angular rate, if applicable.
+- Desired throttle.
+- Current guidance phase.
+- Current waypoint.
+- Guidance completion or transition conditions.
+
+The outer guidance system should not directly manipulate individual control axes.
+
+It should be reusable for:
+- Vertical launch.
+- Gravity turn.
+- Apoapsis targeting.
+- Coast to apoapsis.
+- Orbital insertion.
+- Inclination and orbital-plane corrections.
+- Final orbital element corrections.
+
+## Inner layer: Flight controller
+
+The inner controller tracks the guidance commands.
+
+Its responsibilities include:
+- Pointing the rocket in the desired direction.
+- Controlling attitude and angular rates.
+- Managing steering commands.
+- Applying throttle commands from guidance.
+- Detecting situations where the rocket cannot track the requested trajectory.
+
+Initially, use the built-in kOS steering system where appropriate. However, design the interface so that a custom PID-based controller can replace it later.
+
+The guidance system should not depend on a particular rocket design or engine configuration.
+
+Do not use compass heading as the fundamental steering reference. Guidance should operate using consistent inertial or explicitly defined reference-frame vectors. Convert to local heading and attitude angles for display.
+
+Initially, assume the rocket should point approximately along its desired velocity direction. Eventually, account for angle of attack and aerodynamic constraints.
+
+---
+
+# 5. Gravity Turn
+
+The initial launch attitude must be:
+
+**1 degree from zenith**, equivalent to 89 degrees above the horizon.
+
+Use the following attitude convention throughout the project:
+
+- 0° from zenith = vertically upward.
+- 1° from zenith = initial launch attitude.
+- 45° from zenith = halfway toward horizontal.
+- 90° from zenith = horizontal.
+
+Do not confuse this with pitch measured above the horizon.
+
+The gravity turn should begin at an altitude determined by the aggressiveness setting.
+
+The transition should proceed smoothly from approximately vertical to horizontal.
+
+Use altitude-based waypoint tracking rather than time-based waypoint tracking.
+
+The number of waypoints should be user-configurable between 10 and 1000.
+
+The waypoint generator should produce a smooth reference trajectory that can be tracked by the inner flight controller.
+
+The gravity-turn system should eventually accommodate different rocket performance characteristics. For the initial version, use a configurable generic trajectory rather than attempting to predict optimal trajectories.
+
+The initial 1° tilt is intentional, but it should not be treated as a substitute for safe abort handling. An abort must immediately release autopilot control.
+
+---
+
+# 6. Flight State Machine
+
+Implement guidance as an explicit state machine.
+
+Suggested states:
+
+1. INITIALIZATION
+2. PREFLIGHT_VALIDATION
+3. WAITING_FOR_LAUNCH_WINDOW
+4. LAUNCH
+5. VERTICAL_ASCENT
+6. GRAVITY_TURN
+7. APOAPSIS_TARGETING
+8. COAST_TO_APOAPSIS
+9. ORBITAL_INSERTION
+10. ORBIT_CORRECTION
+11. MISSION_COMPLETE
+12. ABORTING
+13. DISENGAGED
+
+Each state should have:
+- Entry conditions.
+- Execution logic.
+- Exit conditions.
+- Failure conditions.
+
+The state machine should be responsible for selecting the current guidance behavior.
+
+The main execution loop must own the execution of the system. Individual modules should not create competing flight-control loops.
+
+---
+
+# 7. Orbital Mechanics and Insertion
+
+The target orbit is defined by periapsis and apoapsis altitudes, inclination, RAAN/LAN, and argument of periapsis.
+
+Convert target altitudes into orbital radii:
+
+r_p = R_body + h_p
+
+r_a = R_body + h_a
+
+Calculate:
+
+a = (r_p + r_a) / 2
+
+e = (r_a - r_p) / (r_a + r_p)
+
+where:
+- R_body is the celestial body's radius.
+- h_p is target periapsis altitude.
+- h_a is target apoapsis altitude.
+- a is semimajor axis.
+- e is eccentricity.
+
+Validate the target orbit before launch.
+
+The orbital guidance system should:
+
+1. Establish the initial orbit by targeting the requested apoapsis.
+2. Reduce throttle or shut down engines as appropriate when the target apoapsis is reached.
+3. Coast toward apoapsis.
+4. Execute the orbital insertion burn to establish the desired periapsis.
+5. Perform additional corrections if the final orbital elements differ from the target.
+
+Do not assume that a single burn can correct every orbital element.
+
+For example:
+- Prograde burns near periapsis primarily raise apoapsis.
+- Prograde burns near apoapsis primarily raise periapsis.
+- Plane changes should generally be performed near the appropriate orbital nodes.
+
+The system should compare the actual orbital elements against the target and determine appropriate correction maneuvers.
+
+Account for the fact that some orbital elements become undefined or poorly conditioned for circular and equatorial orbits. Avoid relying exclusively on RAAN and argument of periapsis in these cases.
+
+---
+
+# 8. Automatic Staging
+
+Staging must be handled by a dedicated staging manager.
+
+This is particularly important because some rockets use multiple engines simultaneously.
+
+For example, a rocket may have:
+- A central liquid-fuel engine.
+- Two or more solid rocket boosters.
+- Boosters that operate simultaneously with the central engine.
+- Boosters that must be discarded once exhausted while the central engine continues operating.
+
+A simple rule that stages whenever any engine flames out is not acceptable.
+
+## Normal stage exhaustion
+
+For conventional sequential stages, monitor the current stage delta-V.
+
+The normal staging condition should be based on the current stage's remaining delta-V approaching zero.
+
+Do not require an exact value of zero. Use a configurable tolerance and require multiple consecutive readings before staging.
+
+Check that staging is ready before activating the next stage.
+
+Verify the stage transition afterward.
+
+## Parallel booster exhaustion
+
+For parallel boosters, monitor individual engine properties where supported.
+
+Potential indicators include:
+- Engine ignition state.
+- Engine flameout state.
+- Engine thrust.
+- Whether the engine can restart.
+- Whether the engine can shut down.
+
+A persistent flameout can indicate that an engine has exhausted its available propellant.
+
+However, flameout alone is not sufficient evidence that the correct staging event should be activated.
+
+The staging manager must determine whether the next staging event actually separates the exhausted booster.
+
+The system should not accidentally discard the central core or another functioning stage.
+
+## Hybrid staging strategy
+
+Use a hybrid approach:
+
+**Automatic mode**
+- Handle simple conventional stages.
+- Handle recognizable booster configurations when the relationship between engines and staging events is unambiguous.
+- Confirm engine exhaustion over multiple physics updates.
+- Verify the intended decoupler or staging action before activating it.
+
+**Assisted/configured mode**
+- Allow explicit staging rules for unusual rocket designs.
+- Let the user specify booster groups and their exhaustion criteria.
+- Let the user specify which staging event separates each group.
+- Do not guess when engine-to-decoupler relationships are ambiguous.
+
+For complex rockets, prefer an explicit staging manifest over unreliable automatic inference.
+
+After each staging event:
+1. Wait for a physics update.
+2. Rebuild the engine list.
+3. Recheck the staging configuration.
+4. Confirm that the expected parts were separated.
+5. Resume monitoring.
+
+All staging events must be recorded in telemetry.
+
+Do not assume that the stock delta-V estimate is always accurate for complex fuel-crossfeed arrangements.
+
+---
+
+# 9. Telemetry and Data Logging
+
+Telemetry is a major project requirement and should be implemented from the beginning.
+
+The telemetry system must be independent of the guidance system.
+
+## Sampling
+
+Collect telemetry at 10 Hz (one sample every 0.1 seconds).
+
+Use actual elapsed time to schedule sampling rather than assuming that every loop iteration takes exactly 0.1 seconds.
+
+Telemetry should only run while the autopilot is engaged.
+
+When the autopilot disengages:
+- Stop sampling immediately.
+- Flush any buffered data.
+- Close the output file safely.
+
+## File management
+
+Create one CSV file per flight.
+
+Save files on the kOS archive volume.
+
+Use a unique filename containing:
+- Vessel name.
+- KSP year.
+- Day of year.
+- Time.
+- A sequence number if necessary to prevent collisions.
+
+Include a header containing mission configuration, target orbital elements, body, gravity-turn settings, and other relevant parameters.
+
+## Required telemetry
+
+### Flight identification
+- Flight ID.
+- Vessel name.
+- Celestial body.
+- Universal time.
+- Mission elapsed time.
+- Guidance phase.
+- Waypoint index.
+
+### Position and velocity
+- Altitude.
+- Latitude.
+- Longitude.
+- Position vector.
+- Velocity vector.
+- Velocity magnitude.
+- Vertical velocity.
+
+### Attitude and trajectory
+- Target heading.
+- Measured heading.
+- Target pitch.
+- Measured pitch.
+- Target angular rates.
+- Measured angular rates.
+- Rocket pointing direction.
+- Velocity direction.
+- Flight-path angle.
+- Angle of attack.
+
+### Propulsion
+- Throttle command.
+- Actual throttle.
+- Total thrust.
+- Thrust vector.
+- Vessel mass.
+- Engine count.
+- Engine status.
+- Stage number.
+
+### Aerodynamics
+- Air-relative velocity.
+- Air density.
+- Dynamic pressure.
+- Total aerodynamic force vector.
+- Drag vector.
+- Lift vector.
+
+### Orbital information
+- Current apoapsis.
+- Current periapsis.
+- Semimajor axis.
+- Eccentricity.
+- Inclination.
+- RAAN/LAN.
+- Argument of periapsis.
+- Time to apoapsis.
+
+### Diagnostics
+- Accelerometer readings.
+- Gravioli detector readings.
+- Gravity vector.
+- Staging events.
+- Sensor errors.
+- Guidance errors.
+- Abort reasons.
+
+Use consistent coordinate frames and SI units.
+
+Clearly distinguish raw sensor measurements from calculated quantities.
+
+## Aerodynamic force calculations
+
+If kOS does not provide the individual aerodynamic force components directly, estimate them using the vessel's acceleration.
+
+A basic starting point is:
+
+F_aero = m*a - F_thrust - F_gravity
+
+Estimate acceleration numerically from changes in inertial velocity:
+
+a = (v_k - v_(k-1)) / delta_t
+
+Be careful about rotating reference frames. Do not differentiate velocity vectors expressed in inconsistent frames.
+
+Decompose aerodynamic force using the air-relative velocity direction:
+
+F_drag = (F_aero dot d_hat) * d_hat
+
+F_lift = F_aero - F_drag
+
+where d_hat is the unit vector opposing the air-relative velocity.
+
+Document the limitations of this estimate. The perpendicular component can include forces other than conventional aerodynamic lift.
+
+---
+
+# 10. Sensor Requirements
+
+The autopilot requires both:
+- An accelerometer.
+- A Gravioli Detector.
+
+If either sensor is missing or unusable, preflight validation must fail and the rocket must not launch.
+
+Do not assume that these sensors are automatically exposed through a generic `SHIP:SENSORS` interface.
+
+Verify the actual kOS interface for each sensor and the relevant part/module.
+
+The previous implementation incorrectly assumed that `SHIP:SENSORS:GRAV:MAG` was valid. It produced a "Cannot find sensor for GRAV" error.
+
+Likewise, do not validate the accelerometer by requiring a nonzero reading while the rocket is stationary. A stationary sensor may legitimately report zero depending on the sensor's definition and coordinate frame.
+
+Sensor validation should establish:
+- The required part is installed.
+- The relevant module is accessible.
+- The reading is valid.
+- The reading updates appropriately when expected.
+
+If direct sensor access is unavailable in the installed kOS version, investigate a supported alternative or explain the limitation. Do not silently substitute an unrelated measurement.
+
+---
+
+# 11. Abort and Failsafe System
+
+The abort system must be independent of the guidance state machine.
+
+A dedicated action group and a dedicated UI ABORT button should trigger the same abort routine.
+
+Reserve Action Group 10 for abort.
+
+Manual pilot inputs should not disengage the autopilot. Only the dedicated abort command should disengage it.
+
+When an abort is requested:
+
+1. Enter ABORTING state.
+2. Cancel time warp.
+3. Set throttle to zero.
+4. Release steering locks.
+5. Release throttle locks.
+6. Stop telemetry sampling.
+7. Flush telemetry data.
+8. Close the telemetry file.
+9. Display the abort reason.
+10. Play three fast beeps approximately 300 milliseconds apart.
+11. Enter DISENGAGED state.
+
+The autopilot program should remain running after disengagement, but it must no longer control the vessel.
+
+Do not automatically attempt to stabilize the vessel after an abort. Return control to the pilot.
+
+Potential abort conditions include:
+- Dedicated abort command.
+- Missing or invalid required sensor.
+- Loss of vessel.
+- Invalid guidance state.
+- Critical telemetry failure.
+- Unexpected celestial-body change.
+- Failure to execute an expected staging event.
+- Other explicitly defined critical system failures.
+
+Distinguish a normal mission completion from an abnormal abort in the UI and telemetry.
+
+---
+
+# 12. Software Architecture and File Organization
+
+Use modular `.ks` files.
+
+Suggested directory structure:
+
+```text
+/autopilot/
+    main.ks
+
+    /config/
+        defaults.ks
+        mission_config.ks
+
+    /ui/
+        setup.ks
+        display.ks
+        controls.ks
+
+    /guidance/
+        mission.ks
+        launch_window.ks
+        trajectory.ks
+        orbital_guidance.ks
+        state_machine.ks
+
+    /control/
+        attitude.ks
+        steering.ks
+        throttle.ks
+
+    /telemetry/
+        collect.ks
+        forces.ks
+        logging.ks
+
+    /safety/
+        validation.ks
+        abort.ks
+
+    /staging/
+        manager.ks
+        manifest.ks
+
+    /utilities/
+        vectors.ks
+        orbital_math.ks
+        interpolation.ks
+```
+
+The main program should:
+- Initialize the system.
+- Load configuration.
+- Perform preflight validation.
+- Initialize telemetry.
+- Manage the main execution loop.
+- Coordinate the state machine.
+- Handle system shutdown and disengagement.
+
+Modules should expose functions or clearly defined interfaces.
+
+Do not let separate modules run independent loops that compete for vessel control.
+
+Keep guidance, control, telemetry, staging, and safety logically separate.
+
+---
+
+# 13. Development and Testing Strategy
+
+Do not attempt to implement the entire autopilot in one step.
+
+Develop incrementally, ensuring that each subsystem works before integrating the next.
+
+Recommended implementation sequence:
+
+### Phase 1: Foundation
+- Confirm kOS version.
+- Create the directory structure.
+- Implement initialization and configuration.
+- Implement preflight validation.
+- Implement the abort routine.
+- Implement telemetry file creation and logging.
+- Verify the actual sensor interfaces.
+
+### Phase 2: Staging
+- Implement normal stage delta-V monitoring.
+- Implement engine monitoring.
+- Implement parallel booster detection.
+- Implement the staging manifest.
+- Test with a simple multistage rocket.
+- Test with a central engine and parallel solid boosters.
+- Verify that no functioning stage is discarded.
+
+### Phase 3: Flight controller
+- Implement desired-direction input.
+- Implement attitude tracking.
+- Implement throttle command input.
+- Test steering independently of autonomous guidance.
+- Measure tracking error and response.
+
+### Phase 4: Launch guidance
+- Implement target orbital-plane calculations.
+- Implement launch-window detection.
+- Implement the vertical launch phase.
+- Implement the initial 1°-from-zenith attitude.
+- Implement altitude-based gravity-turn waypoint generation.
+- Test with a simple rocket.
+
+### Phase 5: Orbital insertion
+- Implement apoapsis targeting.
+- Implement engine cutoff.
+- Implement coast-to-apoapsis behavior.
+- Implement orbital insertion.
+- Implement final orbit correction.
+
+### Phase 6: Optimization
+- Collect telemetry across different rocket configurations.
+- Analyze thrust, drag, mass, acceleration, and trajectory.
+- Develop rocket-performance models.
+- Optimize gravity-turn profiles for fuel consumption.
+- Compare predicted performance against actual KSP flights.
+
+---
+
+# 14. Coding Standards and Important Constraints
+
+These requirements are particularly important.
+
+1. **Verify kOS syntax and APIs.** Use official documentation for the installed kOS version whenever possible.
+
+2. Do not invent properties, methods, or special variables.
+
+3. Do not assume that generic sensor access works for every KSP sensor part.
+
+4. Avoid unsupported null checks. The previous code used `SHIP = NONE`, which produced an undefined-variable error. Do not repeat this assumption.
+
+5. Test every module independently before integrating it.
+
+6. Clearly identify any code that has not been tested in KSP.
+
+7. Do not silently replace a required feature with a placeholder while claiming that it works.
+
+8. Clearly distinguish implemented, partially implemented, and unimplemented features.
+
+9. Use descriptive variable names and comments.
+
+10. Keep units explicit. Prefer meters, seconds, kilograms, newtons, and radians internally where practical, converting to degrees for UI display.
+
+11. Avoid unnecessary global variables. Define module interfaces and shared state explicitly.
+
+12. Ensure all control locks are released during abort and disengagement.
+
+13. Ensure telemetry files are closed safely.
+
+14. Do not make autonomous staging decisions when the intended decoupler or staging event is ambiguous.
+
+15. Do not initiate autonomous launch until preflight validation succeeds.
+
+16. Provide complete source code for every file, not isolated snippets that require the user to guess where they belong.
+
+17. When making changes, provide the complete updated file and identify its path.
+
+---
+
+# 15. Expected Deliverables
+
+The project should ultimately include:
+
+- Complete modular kOS source code.
+- Configuration documentation.
+- Staging manifest documentation.
+- Telemetry CSV format documentation.
+- Instructions for installing the scripts on a kOS volume.
+- A test plan for different rocket configurations.
+- A list of verified kOS APIs and any known limitations.
+- Example mission configurations.
+- A description of how to troubleshoot common errors.
+
+The primary objective is a reliable, reusable autonomous launch and orbital insertion system, not a script that only works for one predefined rocket.
+
+**Begin by verifying the kOS version, documenting the relevant APIs, and implementing Phase 1. Do not write the entire autopilot before the foundation has been tested.**
