@@ -124,9 +124,12 @@ FUNCTION ExecuteOrbitalInsertion {
     LOCAL required_time IS EstimateCircularizationBurnTime(SHIP:APOAPSIS).
     LOCAL available_time IS stage_burn_time().
     PRINT required_time:TOSTRING + " " + available_time:TOSTRING.
+    
+    // Maintain horizontal attitude
+    SET TARGET_PITCH TO 0.
+    SET TARGET_HEADING TO 90.
 
     IF (required_time > available_time) {
-        PRINT "STAGE DV too LOW, BURNING ALL DV".
         SET insertion_throttle TO 1.
     } ELSE IF (apoapsis_push_reached = FALSE) {
         // Burn until apoapsis gets farther away
@@ -144,19 +147,18 @@ FUNCTION ExecuteOrbitalInsertion {
                 SET insertion_throttle TO (eta_controller_gain * (10 - eta_rate_error)).
                 PRINT insertion_throttle.
             } ELSE {
+                // Apoapsis is behind rocket, set pitch to small positive angle
+                // This should bring apoapsis back to in front of rocket
+                SET TARGET_PITCH TO 5.
                 SET insertion_throttle TO 1.
             }
             SET insertion_throttle TO MAX(0.0, MIN(1.0, insertion_throttle)).
-
-            // Maintain horizontal attitude
-            SET TARGET_PITCH TO 0.
-            SET TARGET_HEADING TO 90.
-            SetAttitudeTarget(TARGET_HEADING, TARGET_PITCH, TARGET_ROLL).
         } ELSE {
             SET insertion_throttle TO 0.
         }
     }
     SetThrottle(insertion_throttle).
+    SetAttitudeTarget(TARGET_HEADING, TARGET_PITCH, TARGET_ROLL).
 }
 
 FUNCTION ExecuteOrbitCorrection {
