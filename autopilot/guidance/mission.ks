@@ -110,6 +110,8 @@ FUNCTION ExecuteCoastToApoapsis {
 
 GLOBAL insertion_throttle TO 1.0.
 GLOBAL apoapsis_push_reached IS FALSE.
+GLOBAL previous_time_to_apo IS 0.
+GLOBAL previous_time_stamp IS 0.
 
 FUNCTION ExecuteOrbitalInsertion {
     IF(KUNIVERSE:TIMEWARP:RATE <> 1) {
@@ -119,6 +121,14 @@ FUNCTION ExecuteOrbitalInsertion {
     LOCAL peri_error IS MISSION_CONFIG["TARGET_PERIAPSIS"] - SHIP:PERIAPSIS.
     
     LOCAL time_to_apo IS SHIP:OBT:ETA:APOAPSIS.
+    LOCAL orbit_time IS SHIP:OBT:PERIOD.
+    
+    // Calculate signed time to apoapsis
+    LOCAL signed_time_to_apo IS time_to_apo.
+    IF time_to_apo > 0.5 * orbit_time {
+        SET signed_time_to_apo TO time_to_apo - orbit_time.
+    }
+    
     LOCAL required_time IS EstimateCircularizationBurnTime(SHIP:APOAPSIS).
     LOCAL available_time IS stage_burn_time().
     PRINT required_time:TOSTRING + " " + available_time:TOSTRING.
@@ -132,19 +142,36 @@ FUNCTION ExecuteOrbitalInsertion {
     } ELSE IF (apoapsis_push_reached = FALSE) {
         // Burn until apoapsis gets farther away
         SET insertion_throttle TO 1.
-        IF time_to_apo < 50 {
+        IF signed_time_to_apo < 50 {
             SET apoapsis_push_reached TO TRUE.
         }
     } ELSE {
-        // Apoapsis-ahead-of-rocket tracking controller
+        // Apoapsis-ahead-of-rocket tracking controller with derivative gain
         IF peri_error > DEFAULTS["PERIAPSIS_TOLERANCE"] {
             LOCAL target_lead_time IS 10.
-            LOCAL lead_error IS time_to_apo - target_lead_time.
+            LOCAL lead_error IS signed_time_to_apo - target_lead_time.
             LOCAL controller_gain IS -0.03.
             LOCAL base_throttle IS 0.4.
             
             SET insertion_throttle TO base_throttle + (controller_gain * lead_error).
+            
+            // Derivative gain: if apoapsis approaching quickly, apply max throttle
+            IF signed_time_to_apo < 20 AND previous_time_stamp <> 0 {
+                LOCAL dt IS TIME:SECONDS - previous_time_stamp.
+                LOCAL time_to_apo_rate IS (signed_time_to_apo - previous_time_to_apo) / dt.
+                
+                IF time_to_apo_rate < -0.8 {
+                    SET insertion_throttle TO 1.0.
+                } ELSE {
+                    LOCAL derivative_gain IS -0.2.
+                    LOCAL derivative_term IS derivative_gain * time_to_apo_rate.
+                    SET insertion_throttle TO insertion_throttle + derivative_term.
+                }
+            }
+            
             SET insertion_throttle TO MAX(0.0, MIN(1.0, insertion_throttle)).
+            SET previous_time_to_apo TO signed_time_to_apo.
+            SET previous_time_stamp TO TIME:SECONDS.
         } ELSE {
             SET insertion_throttle TO 0.
         }
