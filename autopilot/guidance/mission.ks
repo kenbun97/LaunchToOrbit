@@ -106,21 +106,13 @@ FUNCTION ExecuteCoastToApoapsis {
     }
 }
 
-GLOBAL previous_apoapsis_eta TO 0.
-GLOBAL previous_now TO 0.
 GLOBAL insertion_throttle TO 1.0.
-
-// Target rate of change of apoapsis ETA
-GLOBAL target_apoapsis_eta_rate TO 0.
 GLOBAL apoapsis_push_reached IS FALSE.
 
 FUNCTION ExecuteOrbitalInsertion {
     LOCAL peri_error IS MISSION_CONFIG["TARGET_PERIAPSIS"] - SHIP:PERIAPSIS.
-    LOCAL eta_controller_gain TO 0.1.
-
-    LOCAL apoapsis_eta IS SHIP:OBT:ETA:APOAPSIS.
-    LOCAL now IS TIME:SECONDS.
-    LOCAL target_apoapsis_eta IS 1.
+    
+    LOCAL time_to_apo IS SHIP:OBT:ETA:APOAPSIS.
     LOCAL required_time IS EstimateCircularizationBurnTime(SHIP:APOAPSIS).
     LOCAL available_time IS stage_burn_time().
     PRINT required_time:TOSTRING + " " + available_time:TOSTRING.
@@ -134,24 +126,18 @@ FUNCTION ExecuteOrbitalInsertion {
     } ELSE IF (apoapsis_push_reached = FALSE) {
         // Burn until apoapsis gets farther away
         SET insertion_throttle TO 1.
-        IF (apoapsis_eta > previous_apoapsis_eta) AND (previous_apoapsis_eta <> 0) {
+        IF time_to_apo < 50 {
             SET apoapsis_push_reached TO TRUE.
         }
-        SET previous_apoapsis_eta TO apoapsis_eta.
     } ELSE {
-        // Burn only when apoapsis gets close
+        // Apoapsis-ahead-of-rocket tracking controller
         IF peri_error > DEFAULTS["PERIAPSIS_TOLERANCE"] {
-            // ETA feedback controller
-            LOCAL eta_rate_error IS apoapsis_eta - target_apoapsis_eta.
-            IF eta_rate_error < 600 {
-                SET insertion_throttle TO (eta_controller_gain * (10 - eta_rate_error)).
-                PRINT insertion_throttle.
-            } ELSE {
-                // Apoapsis is behind rocket, set pitch to small positive angle
-                // This should bring apoapsis back to in front of rocket
-                SET TARGET_PITCH TO 5.
-                SET insertion_throttle TO 1.
-            }
+            LOCAL target_lead_time IS 10.
+            LOCAL lead_error IS time_to_apo - target_lead_time.
+            LOCAL controller_gain IS -0.03.
+            LOCAL base_throttle IS 0.4.
+            
+            SET insertion_throttle TO base_throttle + (controller_gain * lead_error).
             SET insertion_throttle TO MAX(0.0, MIN(1.0, insertion_throttle)).
         } ELSE {
             SET insertion_throttle TO 0.
