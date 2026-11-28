@@ -22,15 +22,16 @@ FUNCTION UpdateActiveEngines {
 FUNCTION CheckStagingCondition {
     IF SHIP:STATUS = "PRELAUNCH"
        AND NOT STAGING_STATE["LAUNCH_STAGED"] {
+        PRINT "Staging for prelaunch".
         RETURN TRUE.
     }
 
     // Trigger staging if there are no active engines.
     IF STAGING_STATE["ACTIVE_ENGINES"]:LENGTH = 0 {
+        PRINT "Staging because no active engines".
         RETURN TRUE.
     }
 
-    LOCAL current_stage_delta_v IS SHIP:DELTAV:CURRENT.
     LOCAL engines_flaming_out IS 0.
     LOCAL total_thrust IS 0.
 
@@ -41,14 +42,11 @@ FUNCTION CheckStagingCondition {
         SET total_thrust TO total_thrust + engine:THRUST.
     }
 
-    IF current_stage_delta_v <= DEFAULTS["STAGING_DELTA_V_TOLERANCE"] {
-        RETURN TRUE.
-    }
-
     IF engines_flaming_out > 0 AND engines_flaming_out >= STAGING_STATE["ACTIVE_ENGINES"]:LENGTH {
         SET STAGING_STATE["FLAMEOUT_CYCLES"] TO STAGING_STATE["FLAMEOUT_CYCLES"] + 1.
 
         IF STAGING_STATE["FLAMEOUT_CYCLES"] >= DEFAULTS["FLAMEOUT_CONFIRMATION_CYCLES"] {
+            PRINT "Staging due to flameout".
             RETURN TRUE.
         }
     } ELSE {
