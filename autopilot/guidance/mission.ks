@@ -8,7 +8,8 @@ GLOBAL APOAPSIS_CONTROL_STATE IS LEXICON(
     "FINE_THROTTLE_APPLIED", FALSE,
     "FINAL_COAST_APPLIED", FALSE,
     "ATMOSPHERE_EXITED", FALSE,
-    "LAST_ALTITUDE", 0
+    "LAST_ALTITUDE", 0,
+    "WARP_INITIATED", FALSE
 ).
 GLOBAL ATMOSPHERE_EXIT_TIME IS 0.
 GLOBAL GRAVITY_TURN_PROGRESS IS 0.
@@ -27,7 +28,8 @@ FUNCTION ExecuteGravityTurn {
         SET CURRENT_WAYPOINT_INDEX TO 1.
     }
     
-    LOCAL alt_range IS MISSION_CONFIG["TARGET_APOAPSIS"] - MISSION_CONFIG["GRAVITY_TURN_START_ALTITUDE"].
+    LOCAL gravity_turn_cutoff_altitude IS MISSION_CONFIG["TARGET_APOAPSIS"] - MAX(5000, 0.05 * MISSION_CONFIG["TARGET_APOAPSIS"]).
+    LOCAL alt_range IS gravity_turn_cutoff_altitude - MISSION_CONFIG["GRAVITY_TURN_START_ALTITUDE"].
     LOCAL current_alt IS SHIP:ALTITUDE - MISSION_CONFIG["GRAVITY_TURN_START_ALTITUDE"].
     SET GRAVITY_TURN_PROGRESS TO CURRENT(current_alt / alt_range, 0, 1).
     
@@ -89,12 +91,11 @@ FUNCTION ExecuteCoastToApoapsis {
         SET TARGET_ROLL TO 270.
         SetAttitudeTarget(TARGET_HEADING, TARGET_PITCH, TARGET_ROLL).
         IF (ABS(TARGET_PITCH - MEASURED_PITCH) < 0.5) AND (ABS(TARGET_HEADING - MEASURED_HEADING) < 0.5) {
-            IF(KUNIVERSE:TIMEWARP:RATE <> 5) {
-                SET KUNIVERSE:TIMEWARP:RATE TO 5.
-            }
-        } ELSE {
-            IF(KUNIVERSE:TIMEWARP:RATE <> 1) {
-                SET KUNIVERSE:TIMEWARP:RATE TO 1.
+            IF NOT APOAPSIS_CONTROL_STATE["WARP_INITIATED"] {
+                LOCAL time_to_apoapsis IS SHIP:ORBIT:ETA:APOAPSIS.
+                LOCAL warp_time IS TIME:SECONDS + time_to_apoapsis - 10.
+                WARPTO(warp_time).
+                SET APOAPSIS_CONTROL_STATE["WARP_INITIATED"] TO TRUE.
             }
         }
     } ELSE {
@@ -102,9 +103,6 @@ FUNCTION ExecuteCoastToApoapsis {
         SET TARGET_HEADING TO 90.
         SET TARGET_ROLL TO 270.
         SetAttitudeTarget(TARGET_HEADING, TARGET_PITCH, TARGET_ROLL).
-        IF(KUNIVERSE:TIMEWARP:RATE <> 4) {
-            SET KUNIVERSE:TIMEWARP:RATE TO 4.
-        }
     }
 }
 
@@ -155,7 +153,8 @@ FUNCTION ExecuteOrbitalInsertion {
             LOCAL derivative_term IS 0.
             
             // Derivative gain: if apoapsis approaching quickly, apply max throttle
-            IF signed_time_to_apo < 20 AND previous_time_stamp <> 0 {
+            LOCAL peri_ratio IS SHIP:PERIAPSIS / MISSION_CONFIG["TARGET_PERIAPSIS"].
+            IF signed_time_to_apo < 20 AND previous_time_stamp <> 0 AND peri_ratio < 0.9 {
                 LOCAL dt IS TIME:SECONDS - previous_time_stamp.
                 LOCAL time_to_apo_rate IS (signed_time_to_apo - previous_time_to_apo) / dt.
 
@@ -191,6 +190,7 @@ GLOBAL CORRECTION_INITIAL_THROTTLE IS 0.1.
 GLOBAL CORRECTION_WARP_RATE IS 50.
 GLOBAL CORRECTION_WARP_MARGIN IS 60.
 GLOBAL CORRECTION_MIN_BURN_TIME IS 1.
+GLOBAL CORRECTION_WARP_INITIATED IS FALSE.
 
 // =====================================================
 // Calculate required delta-V for an apsis correction
@@ -332,6 +332,7 @@ FUNCTION SelectCorrectionBurn {
     PRINT "INITIAL THROTTLE: " + CORRECTION_INITIAL_THROTTLE:TOSTRING.
 
     SET CORRECTION_PHASE TO "WARP".
+    SET CORRECTION_WARP_INITIATED TO FALSE.
 }
 
 // =====================================================
@@ -381,8 +382,11 @@ FUNCTION ExecuteOrbitCorrection {
         LOCAL warp_threshold IS (0.5 * CORRECTION_BURN_TIME + CORRECTION_WARP_MARGIN).
         IF time_to_apsis > warp_threshold {
             // Warp to the point where alignment should begin.
-            LOCAL warp_time IS TIME:SECONDS + time_to_apsis - warp_threshold.
-            WARPTO(warp_time).
+            IF NOT CORRECTION_WARP_INITIATED {
+                LOCAL warp_time IS TIME:SECONDS + time_to_apsis - warp_threshold.
+                WARPTO(warp_time).
+                SET CORRECTION_WARP_INITIATED TO TRUE.
+            }
         } ELSE {
             SET CORRECTION_PHASE TO "ALIGN".
         }
