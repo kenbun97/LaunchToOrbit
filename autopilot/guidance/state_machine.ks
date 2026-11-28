@@ -59,7 +59,7 @@ FUNCTION UpdateState {
         }
     }
     ELSE IF GUIDANCE_STATE = "APOAPSIS_TARGETING" {
-        IF THROTTLE <= 0.01 {
+        IF THROTTLE = 0 {
             StateTransition("COAST_TO_APOAPSIS").
         }
     }
@@ -104,8 +104,8 @@ FUNCTION IsOrbitValid {
     LOCAL arg_error IS ABS(SHIP:ORBIT:ARGUMENTOFPERIAPSIS - MISSION_CONFIG["TARGET_ARG_OF_PERIAPSIS"]).
     
     RETURN apo_error <= DEFAULTS["APOAPSIS_TOLERANCE"] AND 
-           peri_error <= DEFAULTS["PERIAPSIS_TOLERANCE"] AND 
-           inc_error <= DEFAULTS["INCLINATION_TOLERANCE"]. 
+           peri_error <= DEFAULTS["PERIAPSIS_TOLERANCE"].
+           // inc_error <= DEFAULTS["INCLINATION_TOLERANCE"] AND
            // raan_error <= DEFAULTS["RAAN_TOLERANCE"] AND
            // arg_error <= DEFAULTS["ARG_OF_PERIAPSIS_TOLERANCE"].
 }

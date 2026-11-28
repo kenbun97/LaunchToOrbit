@@ -46,26 +46,15 @@ FUNCTION ExecuteGravityTurn {
 }
 
 FUNCTION ExecuteApoapsisTargeting {
-    LOCAL target_apo IS MISSION_CONFIG["TARGET_APOAPSIS"].
+    LOCAL target_apo IS MISSION_CONFIG["TARGET_APOAPSIS"] - DEFAULTS["APOAPSIS_TOLERANCE"].
     LOCAL current_apo IS SHIP:APOAPSIS.
     LOCAL apo_error IS target_apo - current_apo.
     LOCAL time_to_apo IS SHIP:ORBIT:ETA:APOAPSIS.
     
-    IF apo_error <= 0 {
-        SET APOAPSIS_CONTROL_STATE["FINAL_COAST_APPLIED"] TO TRUE.
-        RampThrottle(0, DEFAULTS["MAIN_THROTTLE_RATE"]).
-    } ELSE IF time_to_apo < 1.0 AND apo_error <= 500 {
-        IF NOT APOAPSIS_CONTROL_STATE["FINE_THROTTLE_APPLIED"] {
-            SET APOAPSIS_CONTROL_STATE["FINE_THROTTLE_APPLIED"] TO TRUE.
-        }
-        RampThrottle(0.01, DEFAULTS["MAIN_THROTTLE_RATE"]).
-    } ELSE IF time_to_apo < 2.0 AND apo_error <= 2000 {
-        IF NOT APOAPSIS_CONTROL_STATE["COARSE_THROTTLE_APPLIED"] {
-            SET APOAPSIS_CONTROL_STATE["COARSE_THROTTLE_APPLIED"] TO TRUE.
-        }
-        RampThrottle(0.1, DEFAULTS["MAIN_THROTTLE_RATE"]).
+    IF apo_error > 0 {
+        SetThrottle(0.05).
     } ELSE {
-        RampThrottle(1.0, DEFAULTS["MAIN_THROTTLE_RATE"]).
+        SetThrottle(0).
     }
     
     SET TARGET_PITCH TO 90 - VANG(SHIP:UP:VECTOR, SHIP:SRFPROGRADE:VECTOR).
@@ -91,10 +80,13 @@ FUNCTION ExecuteCoastToApoapsis {
         SET TARGET_ROLL TO 270.
         SetAttitudeTarget(TARGET_HEADING, TARGET_PITCH, TARGET_ROLL).
         IF (ABS(TARGET_PITCH - MEASURED_PITCH) < 0.5) AND (ABS(TARGET_HEADING - MEASURED_HEADING) < 0.5) {
-            IF NOT APOAPSIS_CONTROL_STATE["WARP_INITIATED"] {
+            IF (KUNIVERSE:TIMEWARP:RATE = 1) AND (APOAPSIS_CONTROL_STATE["WARP_INITIATED"]=FALSE) {
                 LOCAL time_to_apoapsis IS SHIP:ORBIT:ETA:APOAPSIS.
-                LOCAL warp_time IS TIME:SECONDS + time_to_apoapsis - 10.
-                WARPTO(warp_time).
+                IF time_to_apoapsis - 60 > 0 {
+                    LOCAL warp_time IS TIME:SECONDS + time_to_apoapsis - 60.
+                    WARPTO(warp_time).
+                }
+            } ELSE {
                 SET APOAPSIS_CONTROL_STATE["WARP_INITIATED"] TO TRUE.
             }
         }
@@ -107,7 +99,7 @@ FUNCTION ExecuteCoastToApoapsis {
 }
 
 GLOBAL insertion_throttle TO 1.0.
-GLOBAL apoapsis_push_reached IS FALSE.
+GLOBAL apoapsis_push_reached IS 0.
 GLOBAL previous_time_to_apo IS 0.
 GLOBAL previous_time_stamp IS 0.
 
@@ -129,19 +121,33 @@ FUNCTION ExecuteOrbitalInsertion {
     
     LOCAL required_time IS EstimateCircularizationBurnTime(SHIP:APOAPSIS).
     LOCAL available_time IS stage_burn_time().
+    LOCAL time_to_apo_rate IS 0.
     
     // Maintain horizontal attitude
     SET TARGET_PITCH TO 0.
     SET TARGET_HEADING TO 90.
+    IF previous_time_stamp <> 0 {
+        LOCAL dt IS TIME:SECONDS - previous_time_stamp.
+        SET time_to_apo_rate TO (signed_time_to_apo - previous_time_to_apo) / dt.
+    }
+
+    SET previous_time_stamp TO TIME:SECONDS.
+    IF STAGING_EVENT {
+        SET apoapsis_push_reached TO 0.
+    }
 
     IF (required_time > available_time) {
-        PRINT "REQ > AVBLE".
         SET insertion_throttle TO 1.
-    } ELSE IF (apoapsis_push_reached = FALSE) {
+    } ELSE IF (apoapsis_push_reached < 5) {
         // Burn until apoapsis gets farther away
         SET insertion_throttle TO 1.
-        IF signed_time_to_apo < 50 {
-            SET apoapsis_push_reached TO TRUE.
+        PRINT time_to_apo_rate.
+
+        IF time_to_apo_rate > 0 {
+            SET apoapsis_push_reached TO apoapsis_push_reached+1.
+            PRINT "PUSH ACHIEVED".
+        } ELSE {
+            SET apoapsis_push_reached TO 0.
         }
     } ELSE {
         // Apoapsis-ahead-of-rocket tracking controller with derivative gain
@@ -154,17 +160,12 @@ FUNCTION ExecuteOrbitalInsertion {
             
             // Derivative gain: if apoapsis approaching quickly, apply max throttle
             LOCAL peri_ratio IS SHIP:PERIAPSIS / MISSION_CONFIG["TARGET_PERIAPSIS"].
-            IF signed_time_to_apo < 20 AND previous_time_stamp <> 0 AND peri_ratio < 0.9 {
-                LOCAL dt IS TIME:SECONDS - previous_time_stamp.
-                LOCAL time_to_apo_rate IS (signed_time_to_apo - previous_time_to_apo) / dt.
-
+            IF (signed_time_to_apo < 20) AND previous_time_stamp <> 0 AND peri_ratio < 0.9 {
                 SET derivative_term TO -0.4 * time_to_apo_rate.
             }
             
             SET insertion_throttle TO base_throttle + (controller_gain * lead_error) + derivative_term.
-            PRINT derivative_term:TOSTRING.
             SET previous_time_to_apo TO signed_time_to_apo.
-            SET previous_time_stamp TO TIME:SECONDS.
         } ELSE {
             SET insertion_throttle TO 0.
         }
@@ -260,6 +261,7 @@ FUNCTION GetCorrectionETA {
 // Select the next correction burn
 // =====================================================
 
+
 FUNCTION SelectCorrectionBurn {
 
     LOCAL apo_error IS ABS(
@@ -280,44 +282,84 @@ FUNCTION SelectCorrectionBurn {
         AND NOT peri_correction
     ).
 
-    // No corrections remaining.
+    // ---------------------------------------------
+    // Validate target orbit geometry
+    // ---------------------------------------------
+
+    IF MISSION_CONFIG["TARGET_PERIAPSIS"]
+        > MISSION_CONFIG["TARGET_APOAPSIS"] {
+
+        PRINT "ERROR: INVALID TARGET ORBIT".
+        PRINT "TARGET PERIAPSIS MUST BE BELOW APOAPSIS".
+
+        SET CORRECTION_PHASE TO "ERROR".
+        RETURN.
+    }
+
+    // ---------------------------------------------
+    // No corrections remaining
+    // ---------------------------------------------
+
     IF NOT apo_needed AND NOT peri_needed {
         SET CORRECTION_PHASE TO "COMPLETE".
         RETURN.
     }
 
-    // Determine which correction apsis is closest.
-    IF apo_needed AND peri_needed {
+    // ---------------------------------------------
+    // Correction ordering
+    // ---------------------------------------------
 
-        IF SHIP:OBT:ETA:PERIAPSIS <= SHIP:OBT:ETA:APOAPSIS {
+    // If the current periapsis is above the target
+    // apoapsis, lower the periapsis FIRST.
+    //
+    // Otherwise, an apoapsis correction at periapsis
+    // can cause the current periapsis to become the
+    // new apoapsis, preventing the desired correction.
+
+    IF apo_needed AND
+        SHIP:PERIAPSIS >= (MISSION_CONFIG["TARGET_APOAPSIS"] - DEFAULTS["APOAPSIS_TOLERANCE"]) {
+        IF peri_needed {
+            SET CORRECTION_KIND TO "PERI".
+            PRINT "PERIAPSIS MUST BE LOWERED FIRST".
+        } ELSE {
+            PRINT "ERROR: APOAPSIS TARGET IS BELOW CURRENT PERIAPSIS".
+            SET CORRECTION_PHASE TO "ERROR".
+            RETURN.
+        }
+    } ELSE {
+        // Normal closest-apsis selection.
+        IF apo_needed AND peri_needed {
+            IF SHIP:OBT:ETA:PERIAPSIS <= SHIP:OBT:ETA:APOAPSIS {
+                SET CORRECTION_KIND TO "APO".
+            } ELSE {
+                SET CORRECTION_KIND TO "PERI".
+            }
+
+        } ELSE IF apo_needed {
             SET CORRECTION_KIND TO "APO".
         } ELSE {
             SET CORRECTION_KIND TO "PERI".
         }
-
-    } ELSE IF apo_needed {
-        SET CORRECTION_KIND TO "APO".
-    } ELSE {
-        SET CORRECTION_KIND TO "PERI".
     }
 
-    // Calculate burn duration.
-    LOCAL full_burn_time IS EstimateCorrectionBurnTime(CORRECTION_KIND).
+    // ---------------------------------------------
+    // Calculate burn duration
+    // ---------------------------------------------
+
+    LOCAL full_burn_time IS
+        EstimateCorrectionBurnTime(CORRECTION_KIND).
 
     IF full_burn_time <= 0 {
         PRINT "ERROR: INVALID CORRECTION BURN TIME".
+        SET CORRECTION_PHASE TO "ERROR".
         RETURN.
     }
 
-    // Enforce a one-second minimum.
     SET CORRECTION_BURN_TIME TO MAX(CORRECTION_MIN_BURN_TIME, full_burn_time).
 
-    // Initial throttle for short burns.
-    SET CORRECTION_INITIAL_THROTTLE TO MIN(1, full_burn_time / CORRECTION_BURN_TIME).
+    SET CORRECTION_INITIAL_THROTTLE TO MAX(0.1, MIN(1, full_burn_time / CORRECTION_BURN_TIME)
+    ).
 
-    SET CORRECTION_INITIAL_THROTTLE TO MAX(0.01, CORRECTION_INITIAL_THROTTLE).
-
-    // Remember the original burn direction.
     LOCAL required_dv IS EstimateApsisCorrectionDeltaV(CORRECTION_KIND).
 
     IF required_dv < 0 {
@@ -329,11 +371,10 @@ FUNCTION SelectCorrectionBurn {
     PRINT "SELECTED CORRECTION: " + CORRECTION_KIND.
     PRINT "ESTIMATED DV: " + ABS(required_dv):TOSTRING.
     PRINT "BURN TIME: " + CORRECTION_BURN_TIME:TOSTRING.
-    PRINT "INITIAL THROTTLE: " + CORRECTION_INITIAL_THROTTLE:TOSTRING.
 
     SET CORRECTION_PHASE TO "WARP".
-    SET CORRECTION_WARP_INITIATED TO FALSE.
 }
+
 
 // =====================================================
 // Main orbit correction controller
@@ -382,13 +423,23 @@ FUNCTION ExecuteOrbitCorrection {
         LOCAL warp_threshold IS (0.5 * CORRECTION_BURN_TIME + CORRECTION_WARP_MARGIN).
         IF time_to_apsis > warp_threshold {
             // Warp to the point where alignment should begin.
-            IF NOT CORRECTION_WARP_INITIATED {
+            IF (KUNIVERSE:TIMEWARP:RATE = 1) AND (CORRECTION_WARP_INITIATED=FALSE) {
                 LOCAL warp_time IS TIME:SECONDS + time_to_apsis - warp_threshold.
                 WARPTO(warp_time).
-                SET CORRECTION_WARP_INITIATED TO TRUE.
+            } ELSE {
+                SET CORRECTION_WARP_INITIATED TO TRUE. 
             }
         } ELSE {
             SET CORRECTION_PHASE TO "ALIGN".
+        }
+
+        // ---------------------------------------------
+        // ERROR
+        // ---------------------------------------------
+        IF CORRECTION_PHASE = "ERROR" {
+           SetThrottle(0).
+            SET KUNIVERSE:TIMEWARP:RATE TO 1.
+            RETURN.
         }
     }
 
