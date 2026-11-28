@@ -55,7 +55,8 @@ FUNCTION UpdateState {
     }
     ELSE IF GUIDANCE_STATE = "GRAVITY_TURN" {
         IF SHIP:APOAPSIS >= (MISSION_CONFIG["TARGET_APOAPSIS"] - DEFAULTS["COASTING_OVERSHOOT_MARGIN"]) {
-            StateTransition("APOAPSIS_TARGETING").
+            //StateTransition("APOAPSIS_TARGETING").
+            StateTransition("COAST_TO_APOAPSIS").
         }
     }
     ELSE IF GUIDANCE_STATE = "APOAPSIS_TARGETING" {

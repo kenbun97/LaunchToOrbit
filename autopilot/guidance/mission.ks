@@ -130,15 +130,16 @@ FUNCTION ExecuteOrbitalInsertion {
         LOCAL dt IS TIME:SECONDS - previous_time_stamp.
         SET time_to_apo_rate TO (signed_time_to_apo - previous_time_to_apo) / dt.
     }
-
+    SET previous_time_to_apo TO signed_time_to_apo.
     SET previous_time_stamp TO TIME:SECONDS.
+
     IF STAGING_EVENT {
         SET apoapsis_push_reached TO 0.
     }
 
     IF (required_time > available_time) {
         SET insertion_throttle TO 1.
-    } ELSE IF (apoapsis_push_reached < 5) {
+    } ELSE IF (apoapsis_push_reached < 10) {
         // Burn until apoapsis gets farther away
         SET insertion_throttle TO 1.
         PRINT time_to_apo_rate.
@@ -161,11 +162,10 @@ FUNCTION ExecuteOrbitalInsertion {
             // Derivative gain: if apoapsis approaching quickly, apply max throttle
             LOCAL peri_ratio IS SHIP:PERIAPSIS / MISSION_CONFIG["TARGET_PERIAPSIS"].
             IF (signed_time_to_apo < 20) AND previous_time_stamp <> 0 AND peri_ratio < 0.9 {
-                SET derivative_term TO -0.4 * time_to_apo_rate.
+                SET derivative_term TO -0.6 * time_to_apo_rate.
             }
             
             SET insertion_throttle TO base_throttle + (controller_gain * lead_error) + derivative_term.
-            SET previous_time_to_apo TO signed_time_to_apo.
         } ELSE {
             SET insertion_throttle TO 0.
         }
