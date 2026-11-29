@@ -1,12 +1,68 @@
 import numpy as np
 from math import sin, cos, radians
 
-class Planet:
-    def __init__(self, radius, mu, rotation, atmosphere):
-        self.radius = radius
-        self.mu = mu
-        self.rotation = rotation
-        self.atmosphere = atmosphere
+
+class Engine:
+    """
+    Simplified KSP engine model.
+
+    Assumes approximately constant propellant mass flow
+    at a given throttle setting.
+    """
+
+    G0 = 9.80665
+
+    def __init__(
+        self,
+        thrust_vac,
+        isp_vac,
+        isp_sl,
+        pressure_sl=101325
+    ):
+        self.thrust_vac = thrust_vac
+        self.isp_vac = isp_vac
+        self.isp_sl = isp_sl
+        self.pressure_sl = pressure_sl
+
+        # Full-throttle propellant mass flow at vacuum
+        self.mass_flow_full = (
+            thrust_vac / (isp_vac * self.G0)
+        )
+
+    def get_isp(self, pressure):
+        """
+        Approximate Isp as a function of ambient pressure.
+        """
+
+        ratio = np.clip(
+            pressure / self.pressure_sl,
+            0,
+            1
+        )
+
+        return (
+            self.isp_vac
+            + ratio * (self.isp_sl - self.isp_vac)
+        )
+
+    def get_performance(self, throttle, pressure):
+        """
+        Returns:
+            thrust (N)
+            mass_flow (kg/s)
+            effective_exhaust_velocity (m/s)
+        """
+
+        isp = self.get_isp(pressure)
+
+        mass_flow = self.mass_flow_full * throttle
+
+        thrust = mass_flow * isp * self.G0
+
+        exhaust_velocity = isp * self.G0
+
+        return thrust, mass_flow, exhaust_velocity
+
 
 class Rocket:
     """
@@ -143,7 +199,7 @@ class Rocket:
 
         # Calculate thrust
         max_thrust = (engine["momentum_thrust"] + (engine["exhaust_press"] - press) * engine["exhaust_area"])
-        T = throt * max(0, max_thrust)
+        T, mdot, ve = engine.get_performance(throttle=0.8,pressure=50000)
 
         # Thrust components: [radial, tangential]
         T_vec = T * np.array([sin(alpha), cos(alpha)])
@@ -172,9 +228,6 @@ class Rocket:
         # Update position
         self.pos[0] += self.vel[0] * dt
         self.pos[1] += (self.vel[1] / self.pos[0] * dt)
-
-        # Update mass
-        mdot = engine["mass_flow"] * throt
 
         self.mass -= mdot * dt
 
