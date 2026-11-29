@@ -93,19 +93,32 @@ class Rocket:
     All quantities use SI units.
     """
 
-    def __init__(self,mi,mf,eng,A,planet,mu,pos=None,vel=None,att=90,max_att_rate=10):
+    def __init__(self,mi,mf,eng,A,planet,mu,pos=None,vel=None,att=90,max_att_rate=10,waypoint_list=None,engine_objs=None):
         # Stage information
         self.mi = np.asarray(mi, dtype=float)
         self.mf = np.asarray(mf, dtype=float)
         self.eng = eng
+        self.engine_objs = engine_objs if engine_objs is not None else []
         self.A = np.asarray(A, dtype=float)
         self.stage = 0
+        self.last_stage = len(self.mi)-1
         self.mass = self.mi[0]
         self.burnout = False
+        self.fuel_burned = 0
 
         # Planet information
         self.mu = mu
-        self.planet_rotation = planet_rotation
+        self.planet = planet
+        self.planet_radius = planet.radius
+        self.planet_rotation = planet.rotation
+        
+        # Waypoint list for interpolation
+        self.waypoint_list = waypoint_list if waypoint_list is not None else []
+        
+        self.last_simulation_fuel_in_atm = 0.0
+        self.last_simulation_fuel_post = 0.0
+        self.last_simulation_apoapsis = 0.0
+        self.last_simulation_periapsis = 0.0
 
         # Position and velocity
         self.pos = np.array(pos if pos is not None else [0, 0], dtype=float)
@@ -134,9 +147,14 @@ class Rocket:
         if any(e["mass_flow"] <= 0 for e in self.eng):
             raise ValueError("Mass flow must be positive.")
 
-        for stage in range(len(self.mi)-1):
-            if self.mi[stage+1] < self.mf[stage]:
-                raise ValueError(f"Stage {stage} has a lower final mass than stage {stage} final mass")
+        for stage in range(self.last_stage):
+            if self.mi[stage+1] > self.mf[stage]:
+                raise ValueError(f"Stage {stage+1} has a greater inital mass than stage {stage} final mass")
+            
+        total_fuel = 0
+        for stage in range(len(self.mi)):
+            total_fuel += mi[stage] - mf[stage]
+        print(f"Rocket initialzed with {len(self.mi)} stages and {total_fuel}kg of fuel")
 
     def check_stage(self):
         """
@@ -144,10 +162,45 @@ class Rocket:
         Stage mass is reset to the next stage's initial mass,
         accounting for discarded hardware.
         """
+        # If stage is out of fuel, stage the rocket
+        if self.stage >= self.last_stage:
+            return
         if self.mass <= self.mf[self.stage]:
             self.stage += 1
-            self.mass = self.mi[self.stage]
+            # IF the next stage exists
+            if self.stage < len(self.mi):
+                self.mass = self.mi[self.stage]
         return
+
+    def interpolate_waypoint(self, altitude):
+        """
+        Interpolate pitch and throttle from waypoint list at current altitude.
+        
+        Returns: (pitch_degrees, throttle)
+        If no waypoints, returns (90, 1.0) as default.
+        """
+        if not self.waypoint_list or len(self.waypoint_list) == 0:
+            return 90.0, 1.0
+        
+        waypoints = sorted(self.waypoint_list, key=lambda w: w[0])
+        
+        if altitude <= waypoints[0][0]:
+            return waypoints[0][1], waypoints[0][2]
+        
+        if altitude >= waypoints[-1][0]:
+            return waypoints[-1][1], waypoints[-1][2]
+        
+        for i in range(len(waypoints) - 1):
+            alt1, pitch1, throttle1 = waypoints[i]
+            alt2, pitch2, throttle2 = waypoints[i + 1]
+            
+            if alt1 <= altitude <= alt2:
+                frac = (altitude - alt1) / (alt2 - alt1)
+                pitch = pitch1 + frac * (pitch2 - pitch1)
+                throttle = throttle1 + frac * (throttle2 - throttle1)
+                return pitch, throttle
+        
+        return 90.0, 1.0
 
     def update_attitude(self, attitude_inp, dt):
         """
@@ -171,8 +224,6 @@ class Rocket:
             throt       : throttle, 0 to 1
             attitude_inp: desired attitude, degrees
             dt          : timestep, seconds
-            dens        : atmospheric density, kg/m^3
-            press       : ambient pressure, Pa
             Cd          : drag coefficient
         """
 
@@ -186,8 +237,8 @@ class Rocket:
 
         # Get atmospheric properties
         altitude = self.pos[0] - self.planet_radius
-        dens = self.planet.atmosphere.density(altitude)
-        press = self.planet.atmosphere.pressure(altitude)
+        dens = self.planet.density(altitude)
+        press = self.planet.pressure(altitude)
         v_atm = self.planet.atmospheric_velocity(self.pos[0])
 
         # Update attitude
@@ -195,11 +246,18 @@ class Rocket:
         alpha = radians(self.att)
 
         # Current engine
-        engine = self.eng[self.stage]
+        engine_dict = self.eng[self.stage]
+        engine_obj = self.engine_objs[self.stage] if self.engine_objs else None
 
         # Calculate thrust
-        max_thrust = (engine["momentum_thrust"] + (engine["exhaust_press"] - press) * engine["exhaust_area"])
-        T, mdot, ve = engine.get_performance(throttle=0.8,pressure=50000)
+        max_thrust = (engine_dict["momentum_thrust"] + (engine_dict["exhaust_press"] - press) * engine_dict["exhaust_area"])
+        
+        if engine_obj:
+            T, mdot, ve = engine_obj.get_performance(throttle=throt, pressure=press)
+        else:
+            mdot = engine_dict["mass_flow"] * throt
+            T = max_thrust
+            ve = T / (mdot + 1e-6) if mdot > 0 else 0
 
         # Thrust components: [radial, tangential]
         T_vec = T * np.array([sin(alpha), cos(alpha)])
@@ -230,7 +288,136 @@ class Rocket:
         self.pos[1] += (self.vel[1] / self.pos[0] * dt)
 
         self.mass -= mdot * dt
+        self.fuel_burned += mdot * dt
 
         # Prevent mass from dropping below stage burnout mass
         self.mass = max(self.mass, self.mf[self.stage])
         return
+
+    def rocket_simulate(self, waypoint_list, burn_calculator, dt=1.0, max_time=3600.0):
+        """
+        Simulate complete rocket launch from launch pad to orbit.
+        
+        Resets rocket to launch conditions, simulates atmospheric phase,
+        then applies post-atmospheric correction burns.
+        
+        Args:
+            waypoint_list: List of (altitude, pitch, throttle) tuples for ascent
+            burn_calculator: PostAtmosphericBurnCalculator instance
+            dt: Timestep (seconds)
+            max_time: Maximum simulation time (seconds)
+        
+        Returns:
+            (fuel_used, orbit_achieved)
+            fuel_used: Total propellant mass consumed (kg)
+            orbit_achieved: Boolean indicating if target orbit was reached
+        """
+        atm_height = self.planet.atmosphere.height if self.planet.atmosphere else 70000.0
+        
+        self.pos = np.array([self.planet_radius, 0], dtype=float)
+        self.vel = np.array([0, 0], dtype=float)
+        self.att = 90
+        self.att_dot = 0
+        self.stage = 0
+        self.mass = self.mi[0]
+        self.burnout = False
+        self.fuel_burned = 0
+        self.waypoint_list = waypoint_list
+        success = False
+        
+        time_elapsed = 0.0
+        while time_elapsed < max_time:
+            altitude = self.pos[0] - self.planet_radius
+            
+            if altitude > atm_height:
+                break
+            
+            pitch, throttle = self.interpolate_waypoint(altitude)
+            self.rocket_update(throttle, pitch, dt)
+            time_elapsed += dt
+        
+        final_altitude = self.pos[0] - self.planet_radius
+        final_velocity = np.linalg.norm(self.vel)
+        r = self.pos[0]
+        
+        dv, fuel_post_burns, success, final_apoapsis, final_periapsis = burn_calculator.calculate_burns(self)
+        
+        total_fuel_used = self.fuel_burned + fuel_post_burns
+        
+        self.last_simulation_fuel_in_atm = self.fuel_burned
+        self.last_simulation_fuel_post = fuel_post_burns
+        self.last_simulation_apoapsis = final_apoapsis
+        self.last_simulation_periapsis = final_periapsis
+        
+        return total_fuel_used, success
+
+    def calculate_orbital_elements(self, r):
+        """
+        Calculate apoapsis, periapsis, and eccentricity from current state.
+        
+        Uses vis-viva equation and angular momentum.
+        """
+        v_total = np.linalg.norm(self.vel)
+        vr = self.vel[0]
+        vt = self.vel[1]
+        
+        specific_orbital_energy = (v_total**2 / 2) - (self.mu / r)
+        
+        if abs(specific_orbital_energy) < 1e-6:
+            a = float('inf')
+        else:
+            a = -self.mu / (2 * specific_orbital_energy)
+        
+        h = r * vt
+        
+        if abs(h) < 1e-6:
+            eccentricity = 1.0
+            periapsis = 0.0
+            apoapsis = 0.0
+        else:
+            p = h**2 / self.mu
+            
+            eccentricity = np.sqrt(1 + (2 * specific_orbital_energy * h**2) / (self.mu**2))
+            
+            if a > 0 and eccentricity < 1:
+                periapsis = a * (1 - eccentricity) - self.planet_radius
+                apoapsis = a * (1 + eccentricity) - self.planet_radius
+            else:
+                periapsis = 0.0
+                apoapsis = 0.0
+        
+        return apoapsis, periapsis, eccentricity
+
+
+def validate_pitch_rate_constraint(waypoint_list, max_rate_deg_per_500m=5.0):
+    """
+    Validate that pitch-rate constraints are satisfied across waypoints.
+    
+    Constraint: pitch angle can change by at most max_rate_deg_per_500m 
+                for every 500 m of altitude gain.
+    
+    Returns: (is_valid, violation_info)
+             is_valid: True if constraint satisfied
+             violation_info: description of first violation found, or None
+    """
+    if not waypoint_list or len(waypoint_list) < 2:
+        return True, None
+    
+    waypoints = sorted(waypoint_list, key=lambda w: w[0])
+    
+    for i in range(len(waypoints) - 1):
+        alt1, pitch1, _ = waypoints[i]
+        alt2, pitch2, _ = waypoints[i + 1]
+        
+        altitude_gain = alt2 - alt1
+        pitch_change = abs(pitch2 - pitch1)
+        
+        if altitude_gain > 0:
+            max_allowed_pitch_change = (altitude_gain / 500.0) * max_rate_deg_per_500m
+            
+            if pitch_change > max_allowed_pitch_change:
+                info = (f"Pitch rate violation between waypoints {i} and {i+1}: "
+                       f"change={pitch_change:.2f}°, max_allowed={max_allowed_pitch_change:.2f}°")
+                return False, info
+    
+    return True, None
