@@ -46,28 +46,18 @@ class PostAtmosphericBurnCalculator:
         Calculate and apply orbital correction burns to reach target orbit.
         
         Uses two-burn Hohmann-like transfer:
-        1. First burn at current radius to establish transfer orbit
-        2. Second burn at apoapsis to circularize
+        1. Burn at apoapsis to raise periapsis to target
+        2. Burn at new apoapsis to raise apoapsis to target
         
         Updates rocket mass based on fuel consumption across stages.
-        Computes final achieved orbit based on actual burns performed.
         
         Args:
             rocket: Rocket object with current state
         
         Returns:
             (delta_v_total, fuel_used, success, final_apoapsis, final_periapsis)
-            fuel_used: Total propellant mass consumed
-            success: Whether target orbit was achieved
-            final_apoapsis: Actual achieved apoapsis (m)
-            final_periapsis: Actual achieved periapsis (m)
         """
-        r_current = rocket.pos[0]
-        v_current = np.linalg.norm(rocket.vel)
-        vr_current = rocket.vel[0]
-        vt_current = rocket.vel[1]
-        
-        apoapsis, periapsis, ecc = rocket.calculate_orbital_elements(r_current)
+        apoapsis, periapsis, _ = rocket.calculate_orbital_elements(rocket.pos[0])
         
         target_a = self.planet.radius + self.target_apoapsis
         target_p = self.planet.radius + self.target_periapsis
@@ -76,113 +66,41 @@ class PostAtmosphericBurnCalculator:
         
         total_delta_v = 0.0
         fuel_used = 0.0
-        
-        v_after_burn1 = v_current
-        v_after_burn2 = v_current
 
-        # Burn 1 - Rocket is at pre-orbit apoapsis
-        # Raise periapsis to desired
-        rocket.pos[0] = actual_a
-        #rocket.pos[1] = ???
         a_preOrbit = (actual_a + actual_p) / 2.0
-        v_preOrbit = self.vis_viva(actual_a, a_preOrbit)
         a_transfer = (actual_a + target_p) / 2.0
-        v_transfer = self.vis_viva(actual_a, a_transfer)
-        total_delta_v += v_transfer - v_preOrbit
-        dv_burn1_actual = self._get_actual_dv_available(rocket, v_transfer - v_preOrbit)
-        fuel_burn1 = self._consume_fuel(rocket, dv_burn1_actual)
-        fuel_used += fuel_burn1
-        rocket.vel[0] = 0 # At apoapsis
-        rocket.vel[1] = v_transfer
+        
+        dv1 = self.vis_viva(actual_a, a_transfer) - self.vis_viva(actual_a, a_preOrbit)
+        print(f"First burn dv {dv1}")
+        total_delta_v += dv1
+        fuel_used += self._consume_fuel(rocket, dv1)
+        rocket.vel[0] = 0
+        rocket.vel[1] = self.vis_viva(actual_a, a_transfer)
+        rocket.pos[0] = actual_a
 
-        # Recalculate orbit parameters
-        apoapsis, periapsis, ecc = rocket.calculate_orbital_elements(actual_a)
+        apoapsis, periapsis, _ = rocket.calculate_orbital_elements(rocket.pos[0])
 
-        if (apoapsis < self.target_apoapsis):
+        if (apoapsis < self.target_apoapsis or periapsis < self.target_periapsis):
             actual_a = self.planet.radius + apoapsis
             actual_p = self.planet.radius + periapsis
-
-            # Burn 2 - Rocket is at transfer apoapsis (opposite orbit from pre-orbit apoapsis)
-            # Raise apoapsis to desired
-            rocket.pos[0] = actual_a
-            #rocket.pos[1] = ???
-            v_transfer = self.vis_viva(actual_a, a_transfer) # actual apoapsis is different from last burn!
             a_target = (target_a + target_p) / 2.0
-            v_target = self.vis_viva(actual_a, a_target)
-            total_delta_v += v_target - v_transfer
-            dv_burn2_actual = self._get_actual_dv_available(rocket, v_target - v_transfer)
-            fuel_burn2 = self._consume_fuel(rocket, dv_burn2_actual)
-            fuel_used += fuel_burn2
-            rocket.vel[0] = 0 # At apoapsis
-            rocket.vel[1] = v_target
-            
-            apoapsis, periapsis, ecc = rocket.calculate_orbital_elements(actual_a)
+            if(apoapsis < self.target_apoapsis):
+                burn_loc = actual_p
+            else:
+                burn_loc = actual_a
+            dv2 = self.vis_viva(burn_loc, a_target) - self.vis_viva(burn_loc, a_transfer)
+            print(f"Second burn dv {dv2}")
+            total_delta_v += dv2
+            fuel_used += self._consume_fuel(rocket, dv2)
+            rocket.vel[0] = 0
+            rocket.vel[1] = self.vis_viva(burn_loc, a_target)
+            rocket.pos[0] = burn_loc
+            apoapsis, periapsis, _ = rocket.calculate_orbital_elements(rocket.pos[0])
         else:
-            print("2nd burn not needed")
-        '''
-        if apoapsis >= self.target_apoapsis:
-            a_transfer = (r_current + target_r) / 2.0
-            v_periapsis_transfer = self.vis_viva(r_current, a_transfer)
-            dv_burn1_needed = abs(v_periapsis_transfer - v_current)
-            total_delta_v += dv_burn1_needed
-            
-            dv_burn1_actual = self._get_actual_dv_available(rocket, dv_burn1_needed)
-            fuel_burn1 = self._consume_fuel(rocket, dv_burn1_actual)
-            fuel_used += fuel_burn1
-            v_after_burn1 = v_current + dv_burn1_actual
-            
-            a_after_burn1 = self._semi_major_axis(r_current, v_after_burn1)
-            r_apo_after_burn1 = 2 * a_after_burn1 - r_current
-            
-            if r_apo_after_burn1 > 0:
-                v_at_apo_after_burn1 = self.vis_viva(r_apo_after_burn1, a_after_burn1)
-                v_circular_at_apo = self.vis_viva(r_apo_after_burn1, r_apo_after_burn1)
-                dv_burn2_needed = abs(v_circular_at_apo - v_at_apo_after_burn1)
-                total_delta_v += dv_burn2_needed
-                
-                dv_burn2_actual = self._get_actual_dv_available(rocket, dv_burn2_needed)
-                fuel_burn2 = self._consume_fuel(rocket, dv_burn2_actual)
-                fuel_used += fuel_burn2
-                v_after_burn2 = v_at_apo_after_burn1 + dv_burn2_actual
-        else:
-            a_transfer = (r_current + target_r) / 2.0
-            v_periapsis_transfer = self.vis_viva(r_current, a_transfer)
-            dv_burn1_needed = abs(v_periapsis_transfer - v_current)
-            total_delta_v += dv_burn1_needed
-            
-            dv_burn1_actual = self._get_actual_dv_available(rocket, dv_burn1_needed)
-            fuel_burn1 = self._consume_fuel(rocket, dv_burn1_actual)
-            fuel_used += fuel_burn1
-            v_after_burn1 = v_current + dv_burn1_actual
-            
-            a_after_burn1 = self._semi_major_axis(r_current, v_after_burn1)
-            r_apo_after_burn1 = 2 * a_after_burn1 - r_current
-            
-            if r_apo_after_burn1 > 0:
-                v_at_apo_after_burn1 = self.vis_viva(r_apo_after_burn1, a_after_burn1)
-                v_circular_at_apo = self.vis_viva(r_apo_after_burn1, r_apo_after_burn1)
-                dv_burn2_needed = abs(v_circular_at_apo - v_at_apo_after_burn1)
-                total_delta_v += dv_burn2_needed
-                
-                dv_burn2_actual = self._get_actual_dv_available(rocket, dv_burn2_needed)
-                fuel_burn2 = self._consume_fuel(rocket, dv_burn2_actual)
-                fuel_used += fuel_burn2
-                v_after_burn2 = v_at_apo_after_burn1 + dv_burn2_actual
+            print("Second burn not needed")
         
-        final_apoapsis, final_periapsis = self._calculate_final_orbit(r_current, v_after_burn2)
-        '''
-        success = (rocket.mass > 0 and 
-                  apoapsis >= self.target_apoapsis and
-                  periapsis >= self.target_periapsis)
-        
+        success = rocket.mass > 0 and apoapsis >= self.target_apoapsis and periapsis >= self.target_periapsis
         return total_delta_v, fuel_used, success, apoapsis, periapsis
-    
-    def _semi_major_axis(self, r, v):
-        """Calculate semi-major axis from radius and velocity."""
-        specific_energy = (v**2 / 2) - (self.mu / r)
-        if abs(specific_energy) < 1e-6:
-            return float('inf')
-        return -self.mu / (2 * specific_energy)
     
     def _get_actual_dv_available(self, rocket, dv_needed):
         """Get the actual delta-v that can be performed with current fuel."""
@@ -195,37 +113,6 @@ class PostAtmosphericBurnCalculator:
         max_dv_current_stage = isp * self.G0 * np.log(rocket.mass / rocket.mf[rocket.stage])
         
         return min(dv_needed, max_dv_current_stage)
-    
-    def _calculate_final_orbit(self, r, v_final):
-        """
-        Calculate final apoapsis and periapsis from final velocity at radius r.
-        
-        Uses vis-viva and orbital energy to determine orbit shape.
-        """
-        specific_energy = (v_final**2 / 2) - (self.mu / r)
-        
-        if abs(specific_energy) < 1e-6:
-            a = float('inf')
-        else:
-            a = -self.mu / (2 * specific_energy)
-        
-        if a <= 0 or a == float('inf'):
-            apoapsis = r - self.planet.radius
-            periapsis = r - self.planet.radius
-            return max(0, apoapsis), max(0, periapsis)
-        
-        h = r * v_final
-        
-        p = h**2 / self.mu
-        ecc = np.sqrt(1 + (2 * specific_energy * h**2) / (self.mu**2))
-        
-        if ecc < 1:
-            periapsis_alt = a * (1 - ecc) - self.planet.radius
-            apoapsis_alt = a * (1 + ecc) - self.planet.radius
-            return max(0, apoapsis_alt), max(0, periapsis_alt)
-        else:
-            periapsis_alt = a * (1 - ecc) - self.planet.radius
-            return max(0, periapsis_alt), max(0, periapsis_alt)
     
     def _consume_fuel(self, rocket, delta_v):
         """
@@ -251,6 +138,7 @@ class PostAtmosphericBurnCalculator:
                 return fuel_consumed
             
             current_stage_dv = isp * self.G0 * np.log(rocket.mass / rocket.mf[current_stage])
+            print(f"Stage dv {current_stage_dv}")
             
             if current_stage_dv >= remaining_dv:
                 mass_ratio = np.exp(-remaining_dv / (isp * self.G0))
@@ -258,6 +146,7 @@ class PostAtmosphericBurnCalculator:
                 rocket.mass -= fuel
                 fuel_consumed += fuel
                 remaining_dv = 0.0
+                print(f"Stage has enough fuel for burn")
                 break
             else:
                 fuel = rocket.mass - rocket.mf[current_stage]
@@ -268,10 +157,11 @@ class PostAtmosphericBurnCalculator:
                 rocket.stage += 1
                 if rocket.stage <= rocket.last_stage:
                     rocket.mass = rocket.mi[rocket.stage]
-        
+        print(fuel_consumed)
         if remaining_dv > 1e-3:
             fuel_estimate = self._estimate_additional_fuel(rocket, remaining_dv)
             fuel_consumed += fuel_estimate
+            print(f"Consumed {fuel_consumed}, Extra {fuel_estimate}")
         
         return fuel_consumed
     
@@ -288,15 +178,14 @@ class PostAtmosphericBurnCalculator:
         Returns:
             Estimated fuel mass (kg)
         """
-        if not rocket.engine_objs or rocket.stage > rocket.last_stage:
+        if not rocket.engine_objs:
             return 0.0
         
         last_stage = rocket.last_stage
         engine_obj = rocket.engine_objs[last_stage]
-        engine_dict = rocket.eng[last_stage]
         
-        mass_flow = engine_obj.mass_flow_full if engine_obj else engine_dict["mass_flow"]
-        thrust = engine_dict["momentum_thrust"]
+        mass_flow = engine_obj.mass_flow_full
+        thrust = engine_obj.thrust_vac
         ship_mass = rocket.mass
         
         if thrust <= 0:
@@ -518,7 +407,6 @@ class GravityTurnOptimizer:
         rocket_copy = Rocket(
             mi=self.rocket.mi,
             mf=self.rocket.mf,
-            eng=self.rocket.eng,
             A=self.rocket.A,
             planet=self.planet,
             mu=self.rocket.mu,
@@ -602,36 +490,18 @@ def setup_kerbin_rocket():
     atmosphere = Atmosphere(pressure_alts, pressures)
     planet = Planet(kerbin_radius, kerbin_mu, kerbin_rotation, atmosphere)
     
-    swivel = Engine(thrust_vac=215000, isp_vac=320, isp_sl=250, pressure_sl=101325)
-    terrier = Engine(thrust_vac=60000, isp_vac=345, isp_sl=280, pressure_sl=101325)
+    swivel = Engine(thrust_vac=215000, isp_vac=320, isp_sl=250, pressure_sl=planet.pressure(0))
+    terrier = Engine(thrust_vac=60000, isp_vac=345, isp_sl=280, pressure_sl=planet.pressure(0))
     
     stage0_mi = 12638.0
     stage0_mf = 4638.0
-    stage0_mass_flow = swivel.mass_flow_full
     
     stage1_mi = 1698.0
     stage1_mf = 1198.0
-    stage1_mass_flow = terrier.mass_flow_full
-    
-    eng_dicts = [
-        {
-            'momentum_thrust': 215000,
-            'exhaust_press': 50000,
-            'exhaust_area': 1.0,
-            'mass_flow': stage0_mass_flow
-        },
-        {
-            'momentum_thrust': 60000,
-            'exhaust_press': 50000,
-            'exhaust_area': 0.3,
-            'mass_flow': stage1_mass_flow
-        }
-    ]
     
     rocket = Rocket(
         mi=[stage0_mi, stage1_mi],
         mf=[stage0_mf, stage1_mf],
-        eng=eng_dicts,
         A=[1.0, 0.5],
         planet=planet,
         mu=kerbin_mu,

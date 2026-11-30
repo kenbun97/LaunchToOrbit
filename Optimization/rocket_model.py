@@ -25,9 +25,7 @@ class Engine:
         self.pressure_sl = pressure_sl
 
         # Full-throttle propellant mass flow at vacuum
-        self.mass_flow_full = (
-            thrust_vac / (isp_vac * self.G0)
-        )
+        self.mass_flow_full = (thrust_vac / (isp_vac * self.G0))
 
     def get_isp(self, pressure):
         """
@@ -93,11 +91,10 @@ class Rocket:
     All quantities use SI units.
     """
 
-    def __init__(self,mi,mf,eng,A,planet,mu,pos=None,vel=None,att=90,max_att_rate=10,waypoint_list=None,engine_objs=None):
+    def __init__(self,mi,mf,A,planet,mu,pos=None,vel=None,att=90,max_att_rate=10,waypoint_list=None,engine_objs=None):
         # Stage information
         self.mi = np.asarray(mi, dtype=float)
         self.mf = np.asarray(mf, dtype=float)
-        self.eng = eng
         self.engine_objs = engine_objs if engine_objs is not None else []
         self.A = np.asarray(A, dtype=float)
         self.stage = 0
@@ -129,10 +126,13 @@ class Rocket:
         self.att_dot = 0
         self.max_att_rate = max_att_rate
 
+        # Path
+        self._init_paths()
+
         # Basic validation
         n = len(self.mi)
 
-        if len(self.mf) != n or len(self.eng) != n:
+        if len(self.mf) != n or len(self.engine_objs) != n:
             raise ValueError("Stage arrays must have equal lengths.")
 
         if len(self.A) != n:
@@ -144,7 +144,7 @@ class Rocket:
         if np.any(self.mi <= self.mf):
             raise ValueError("Each stage must have positive propellant mass.")
 
-        if any(e["mass_flow"] <= 0 for e in self.eng):
+        if any(e.mass_flow_full <= 0 for e in self.engine_objs):
             raise ValueError("Mass flow must be positive.")
 
         for stage in range(self.last_stage):
@@ -155,6 +155,14 @@ class Rocket:
         for stage in range(len(self.mi)):
             total_fuel += mi[stage] - mf[stage]
         print(f"Rocket initialzed with {len(self.mi)} stages and {total_fuel}kg of fuel")
+
+    def _init_paths(self):
+        self.t_list = []
+        self.r_list = []
+        self.theta_list = []
+        self.v0_list = []
+        self.v1_list = []
+        return
 
     def check_stage(self):
         """
@@ -246,18 +254,10 @@ class Rocket:
         alpha = radians(self.att)
 
         # Current engine
-        engine_dict = self.eng[self.stage]
         engine_obj = self.engine_objs[self.stage] if self.engine_objs else None
 
         # Calculate thrust
-        max_thrust = (engine_dict["momentum_thrust"] + (engine_dict["exhaust_press"] - press) * engine_dict["exhaust_area"])
-        
-        if engine_obj:
-            T, mdot, ve = engine_obj.get_performance(throttle=throt, pressure=press)
-        else:
-            mdot = engine_dict["mass_flow"] * throt
-            T = max_thrust
-            ve = T / (mdot + 1e-6) if mdot > 0 else 0
+        T, mdot, ve = engine_obj.get_performance(throttle=throt, pressure=press)
 
         # Thrust components: [radial, tangential]
         T_vec = T * np.array([sin(alpha), cos(alpha)])
@@ -292,6 +292,12 @@ class Rocket:
 
         # Prevent mass from dropping below stage burnout mass
         self.mass = max(self.mass, self.mf[self.stage])
+
+        # Update graphs
+        self.r_list.append(altitude)
+        self.theta_list.append(self.pos[1])
+        self.v0_list.append(self.vel[0])
+        self.v1_list.append(self.vel[1])
         return
 
     def rocket_simulate(self, waypoint_list, burn_calculator, dt=1.0, max_time=3600.0):
@@ -334,6 +340,7 @@ class Rocket:
             
             pitch, throttle = self.interpolate_waypoint(altitude)
             self.rocket_update(throttle, pitch, dt)
+            self.t_list.append(time_elapsed)
             time_elapsed += dt
         
         final_altitude = self.pos[0] - self.planet_radius
