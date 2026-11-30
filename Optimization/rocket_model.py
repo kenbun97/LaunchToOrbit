@@ -162,6 +162,8 @@ class Rocket:
         self.theta_list = []
         self.v0_list = []
         self.v1_list = []
+        self.thrust_list = []
+        self.pitch_list = []
         return
 
     def check_stage(self):
@@ -257,7 +259,21 @@ class Rocket:
         engine_obj = self.engine_objs[self.stage] if self.engine_objs else None
 
         # Calculate thrust
-        T, mdot, ve = engine_obj.get_performance(throttle=throt, pressure=press)
+        if engine_obj is None:
+            T, mdot, ve = 0.0, 0.0, 0.0
+        else:
+            T, mdot, ve = engine_obj.get_performance(throttle=throt, pressure=press)
+
+        # An engine cannot burn propellant the stage does not have.
+        # Limit the mass flow to what remains and recompute thrust from it,
+        # otherwise the final stage thrusts forever on zero propellant.
+        propellant_remaining = max(self.mass - self.mf[self.stage], 0.0)
+
+        if mdot * dt > propellant_remaining:
+            mdot = propellant_remaining / dt
+            T = mdot * ve
+            if self.stage >= self.last_stage:
+                self.burnout = True
 
         # Thrust components: [radial, tangential]
         T_vec = T * np.array([sin(alpha), cos(alpha)])
@@ -275,17 +291,27 @@ class Rocket:
         F = T_vec + D + G
 
         # Polar-coordinate equations of motion
+        r = self.pos[0]
         vr, vt = self.vel
-        ar = F[0] / self.mass + vt**2 / self.pos[0]
-        at = F[1] / self.mass - vr * vt / self.pos[0]
+        ar = F[0] / self.mass + vt**2 / r
+        at = F[1] / self.mass - vr * vt / r
         acceleration = np.array([ar, at])
 
         # Update velocity
         self.vel += acceleration * dt
 
-        # Update position
+        # Update position. The angular rate is v_theta / r evaluated at the
+        # radius used for the step, not at the already-advanced radius.
         self.pos[0] += self.vel[0] * dt
-        self.pos[1] += (self.vel[1] / self.pos[0] * dt)
+        self.pos[1] += (self.vel[1] / r) * dt
+
+        # The rocket cannot pass through the surface. While it is still held
+        # down, it co-rotates with the planet instead of free-falling.
+        if self.pos[0] < self.planet_radius:
+            self.pos[0] = self.planet_radius
+            if self.vel[0] < 0:
+                self.vel[0] = 0.0
+                self.vel[1] = self.planet.atmospheric_velocity(self.planet_radius)
 
         self.mass -= mdot * dt
         self.fuel_burned += mdot * dt
@@ -294,10 +320,12 @@ class Rocket:
         self.mass = max(self.mass, self.mf[self.stage])
 
         # Update graphs
-        self.r_list.append(altitude)
+        self.r_list.append(self.pos[0] - self.planet_radius)
         self.theta_list.append(self.pos[1])
         self.v0_list.append(self.vel[0])
         self.v1_list.append(self.vel[1])
+        self.thrust_list.append(T)
+        self.pitch_list.append(self.att)
         return
 
     def rocket_simulate(self, waypoint_list, burn_calculator, dt=1.0, max_time=3600.0):
@@ -321,7 +349,13 @@ class Rocket:
         atm_height = self.planet.atmosphere.height if self.planet.atmosphere else 70000.0
         
         self.pos = np.array([self.planet_radius, 0], dtype=float)
-        self.vel = np.array([0, 0], dtype=float)
+        # The launch pad co-rotates with the planet, so the rocket already has
+        # the surface tangential velocity in the inertial frame it is
+        # integrated in.
+        self.vel = np.array(
+            [0.0, self.planet.atmospheric_velocity(self.planet_radius)],
+            dtype=float
+        )
         self.att = 90
         self.att_dot = 0
         self.stage = 0
@@ -329,6 +363,7 @@ class Rocket:
         self.burnout = False
         self.fuel_burned = 0
         self.waypoint_list = waypoint_list
+        self._init_paths()
         success = False
         
         time_elapsed = 0.0

@@ -71,7 +71,6 @@ class PostAtmosphericBurnCalculator:
         a_transfer = (actual_a + target_p) / 2.0
         
         dv1 = self.vis_viva(actual_a, a_transfer) - self.vis_viva(actual_a, a_preOrbit)
-        print(f"First burn dv {dv1}")
         total_delta_v += dv1
         fuel_used += self._consume_fuel(rocket, dv1)
         rocket.vel[0] = 0
@@ -89,15 +88,12 @@ class PostAtmosphericBurnCalculator:
             else:
                 burn_loc = actual_a
             dv2 = self.vis_viva(burn_loc, a_target) - self.vis_viva(burn_loc, a_transfer)
-            print(f"Second burn dv {dv2}")
             total_delta_v += dv2
             fuel_used += self._consume_fuel(rocket, dv2)
             rocket.vel[0] = 0
             rocket.vel[1] = self.vis_viva(burn_loc, a_target)
             rocket.pos[0] = burn_loc
             apoapsis, periapsis, _ = rocket.calculate_orbital_elements(rocket.pos[0])
-        else:
-            print("Second burn not needed")
         
         success = rocket.mass > 0 and apoapsis >= self.target_apoapsis and periapsis >= self.target_periapsis
         return total_delta_v, fuel_used, success, apoapsis, periapsis
@@ -109,9 +105,7 @@ class PostAtmosphericBurnCalculator:
         
         engine_obj = rocket.engine_objs[rocket.stage]
         isp = engine_obj.isp_vac
-        
         max_dv_current_stage = isp * self.G0 * np.log(rocket.mass / rocket.mf[rocket.stage])
-        
         return min(dv_needed, max_dv_current_stage)
     
     def _consume_fuel(self, rocket, delta_v):
@@ -138,7 +132,6 @@ class PostAtmosphericBurnCalculator:
                 return fuel_consumed
             
             current_stage_dv = isp * self.G0 * np.log(rocket.mass / rocket.mf[current_stage])
-            print(f"Stage dv {current_stage_dv}")
             
             if current_stage_dv >= remaining_dv:
                 mass_ratio = np.exp(-remaining_dv / (isp * self.G0))
@@ -146,7 +139,6 @@ class PostAtmosphericBurnCalculator:
                 rocket.mass -= fuel
                 fuel_consumed += fuel
                 remaining_dv = 0.0
-                print(f"Stage has enough fuel for burn")
                 break
             else:
                 fuel = rocket.mass - rocket.mf[current_stage]
@@ -157,11 +149,10 @@ class PostAtmosphericBurnCalculator:
                 rocket.stage += 1
                 if rocket.stage <= rocket.last_stage:
                     rocket.mass = rocket.mi[rocket.stage]
-        print(fuel_consumed)
+        
         if remaining_dv > 1e-3:
             fuel_estimate = self._estimate_additional_fuel(rocket, remaining_dv)
             fuel_consumed += fuel_estimate
-            print(f"Consumed {fuel_consumed}, Extra {fuel_estimate}")
         
         return fuel_consumed
     
@@ -196,181 +187,290 @@ class PostAtmosphericBurnCalculator:
         return max(0.0, fuel_estimate)
 
 
+def generate_waypoints(pitch_end_alt, throttle_cutoff_alt, power,
+                       num_points=1000, max_alt=60000.0):
+    """
+    Build a waypoint table from three scalar parameters.
+
+    Pitch law (power law in altitude, pinned vertical at the pad):
+
+        pitch(alt) = 90 * (1 - (alt / pitch_end_alt)**power),
+                     clamped to [0, 90]
+
+    Pinning pitch(0) = 90 is structural, not fitted. If the intercept is
+    ever freed, the optimizer can fly horizontally and never leave the pad
+    while still burning propellant.
+
+    power is restricted to >= 1 so the pitch rate is monotonically
+    increasing with altitude: the rocket holds near-vertical low down where
+    dynamic pressure and gravity losses are worst, and turns fastest near
+    pitch_end_alt. power < 1 inverts that, dumping the whole turn into the
+    first few hundred metres, which both violates the pitch-rate constraint
+    and is physically wrong for a gravity turn.
+
+    Throttle law (step, matching the hand-written profile):
+
+        throttle(alt) = 1 below throttle_cutoff_alt, else 0
+
+    Args:
+        pitch_end_alt: altitude at which pitch reaches 0 deg (m)
+        throttle_cutoff_alt: altitude at which the engine is cut (m)
+        power: pitch-law exponent, >= 1
+        num_points: table resolution
+        max_alt: top of the generated table (m)
+
+    Returns: list of (altitude, pitch, throttle) tuples
+    """
+    pitch_end_alt = max(float(pitch_end_alt), 1.0)
+    power = max(float(power), 1.0)
+
+    waypoints = []
+    for i in range(num_points + 1):
+        alt = max_alt * i / num_points
+        pitch = 90.0 * (1.0 - (alt / pitch_end_alt)**power)
+        pitch = min(90.0, max(0.0, pitch))
+        throttle = 1.0 if alt < throttle_cutoff_alt else 0.0
+        waypoints.append((alt, pitch, throttle))
+
+    return waypoints
+
+
 class GravityTurnOptimizer:
     """
-    Optimizes gravity-turn trajectory to minimize propellant consumption.
+    Optimizes a gravity-turn trajectory over three scalar parameters:
+
+        x[0] = pitch_end_alt       altitude where pitch reaches 0 deg (m)
+        x[1] = throttle_cutoff_alt altitude where the engine is cut (m)
+        x[2] = power               pitch-law exponent, >= 1
+
+    All are optimized in normalized units (see PARAM_SCALE) so that
+    Nelder-Mead's simplex steps and tolerances are meaningful. Working
+    directly in metres makes the default tolerances either useless or
+    unreachable. power is already O(1), so its scale is 1.
     """
-    
-    def __init__(self, rocket, planet, num_waypoints=10, 
-                 target_periapsis=100000, target_apoapsis=100000):
+
+    PARAM_SCALE = np.array([1.0e4, 1.0e4, 1.0])
+
+    MIN_POWER = 1.0
+    MAX_POWER = 10.0
+
+    # The pitch-rate bound below is exact in the continuum limit, so a table
+    # sitting on it fails validation on floating-point noise alone.
+    PITCH_RATE_MARGIN = 1.01
+
+    def __init__(self, rocket, planet, num_waypoints=1000,
+                 target_periapsis=100000, target_apoapsis=100000,
+                 max_waypoint_alt=60000.0):
         """
         Args:
             rocket: Rocket object (2-stage)
             planet: Planet object
-            num_waypoints: Number of waypoints to optimize
+            num_waypoints: resolution of the generated waypoint table
+                           (NOT the number of optimized variables, which is 3)
             target_periapsis: Target periapsis altitude (m)
             target_apoapsis: Target apoapsis altitude (m)
+            max_waypoint_alt: top of the generated waypoint table (m)
         """
         self.rocket = rocket
         self.planet = planet
         self.num_waypoints = num_waypoints
+        self.max_waypoint_alt = max_waypoint_alt
         self.target_periapsis = target_periapsis
         self.target_apoapsis = target_apoapsis
-        
-        self.atm_height = 70000.0
-        
+
+        self.atm_height = (planet.atmosphere.height
+                           if planet.atmosphere else 70000.0)
+
+        # For pitch(alt) = 90 * (1 - (alt/H)**p) the pitch rate is steepest
+        # at alt = H, where |dpitch/dalt| = 90 * p / H. The constraint of
+        # 5 deg per 500 m therefore requires H >= 90 * 500 * p / 5, i.e. the
+        # lower bound on pitch_end_alt scales with power. PITCH_RATE_MARGIN
+        # keeps the discretized table off the exact boundary.
+        self.min_pitch_end_alt = self._min_pitch_end_alt(self.MIN_POWER)
+
+        self.bounds = [
+            (self.min_pitch_end_alt, 200000.0),
+            (0.0, self.max_waypoint_alt),
+            (self.MIN_POWER, self.MAX_POWER),
+        ]
+
         self.iteration_count = 0
         self.iteration_log = []
         self.final_atm_fuel = 0.0
         self.final_post_fuel = 0.0
         self.final_apoapsis = 0.0
         self.final_periapsis = 0.0
-        
+        self.final_params = None
+
         self.burn_calc = PostAtmosphericBurnCalculator(
             planet, target_periapsis, target_apoapsis
         )
-    
-    def _load_or_create_initial_state(self, output_file, num_waypoints):
+
+    def _min_pitch_end_alt(self, power):
         """
-        Load previous optimization result if it exists, otherwise create default.
-        
-        Args:
-            output_file: Path to trajectory_output.json
-            num_waypoints: Number of waypoints
-        
+        Smallest pitch_end_alt that can satisfy the pitch-rate constraint
+        for the given exponent. See the note in __init__.
+        """
+        return 90.0 * 500.0 * float(power) / 5.0 * self.PITCH_RATE_MARGIN
+
+    def scale(self, params):
+        """Physical parameters -> normalized optimizer variables."""
+        return np.asarray(params, dtype=float) / self.PARAM_SCALE
+
+    def descale(self, x):
+        """Normalized optimizer variables -> physical parameters."""
+        return np.asarray(x, dtype=float) * self.PARAM_SCALE
+
+    def clip_params(self, params):
+        """
+        Project physical parameters onto the feasible region.
+
+        The box bounds are applied first, then pitch_end_alt is raised to the
+        power-dependent minimum so a steeper exponent cannot produce a table
+        that the pitch-rate constraint will reject outright.
+        """
+        clipped = np.array([
+            np.clip(params[i], self.bounds[i][0], self.bounds[i][1])
+            for i in range(len(self.bounds))
+        ], dtype=float)
+
+        clipped[0] = max(clipped[0], self._min_pitch_end_alt(clipped[2]))
+        clipped[0] = min(clipped[0], self.bounds[0][1])
+
+        return clipped
+
+    def _load_or_create_initial_state(self, output_file):
+        """
+        Load the previous optimization result if present, else use a default.
+
         Returns:
-            1D array of initial state [altitudes, pitches, throttles]
+            length-3 array of physical parameters
         """
         import os
-        
+
         if os.path.exists(output_file):
             try:
                 with open(output_file, 'r') as f:
                     data = json.load(f)
-                
-                waypoints = data.get('waypoints_throttle_input', [])
-                if waypoints and len(waypoints) == num_waypoints:
-                    altitudes = [wp['altitude'] for wp in waypoints]
-                    pitches = [wp['pitch'] for wp in waypoints]
-                    throttles = [wp['throttle'] for wp in waypoints]
-                    
-                    x0 = np.concatenate([altitudes, pitches, throttles])
+
+                params = data.get('parameters', {})
+                pitch_end_alt = params.get('pitch_end_alt')
+                throttle_cutoff_alt = params.get('throttle_cutoff_alt')
+                # Files written before power was optimized have no entry for
+                # it; the linear law they describe is power = 1.
+                power = params.get('power', self.MIN_POWER)
+
+                if pitch_end_alt is not None and throttle_cutoff_alt is not None:
                     print(f"Loaded initial state from {output_file}")
-                    return x0
+                    return self.clip_params(
+                        [pitch_end_alt, throttle_cutoff_alt, power]
+                    )
             except Exception as e:
-                print(f"Could not load {output_file}: {e}. Using default initial state.")
-        
-        return np.concatenate([
-            np.linspace(0, self.atm_height, num_waypoints),
-            np.linspace(90, 0, num_waypoints),
-            np.ones(num_waypoints) * 0.8
-        ])
-    
-    def unflatten_variables(self, x):
+                print(f"Could not load {output_file}: {e}. "
+                      f"Using default initial state.")
+
+        return self.clip_params([60000.0, 50000.0, 1.0])
+
+    def build_waypoints(self, params):
         """
-        Convert 1D optimization array to waypoint list.
-        
-        x format: [alt_1, ..., alt_N, pitch_1, ..., pitch_N, throttle_1, ..., throttle_N]
-        
+        Convert the 3 physical parameters into a waypoint list.
+
         Returns: list of (altitude, pitch, throttle) tuples
         """
-        n = self.num_waypoints
-        
-        if len(x) < 3 * n:
-            raise ValueError(f"Input array has {len(x)} elements, expected {3*n} for {n} waypoints")
-        
-        altitudes = x[:n]
-        pitches = x[n:2*n]
-        throttles = x[2*n:3*n]
-        
-        altitudes = np.sort(np.clip(altitudes, 0, self.atm_height))
-        pitches = np.clip(pitches, 0, 90)
-        throttles = np.clip(throttles, 0, 1)
-        
-        waypoints = [(alt, pitch, throttle) 
-                    for alt, pitch, throttle in zip(altitudes, pitches, throttles)]
-        
-        if len(waypoints) != n:
-            raise ValueError(f"Created {len(waypoints)} waypoints instead of {n}")
-        
-        for i, wp in enumerate(waypoints):
-            if len(wp) != 3:
-                raise ValueError(f"Waypoint {i} has {len(wp)} elements instead of 3: {wp}")
-        
-        return waypoints
-    
+        pitch_end_alt, throttle_cutoff_alt, power = self.clip_params(params)
+
+        return generate_waypoints(
+            pitch_end_alt,
+            throttle_cutoff_alt,
+            power,
+            num_points=self.num_waypoints,
+            max_alt=self.max_waypoint_alt
+        )
+
     def objective_function(self, x):
         """
         Evaluate fuel cost of a trajectory.
-        
+
+        Args:
+            x: normalized 3-element parameter vector
+               [pitch_end_alt, throttle_cutoff_alt, power]
+
         Returns: fuel cost (kg) or penalty if constraints violated
         """
         self.iteration_count += 1
-        
+
         if self.iteration_count > 10000:
             return 1e8
-        
-        waypoints = self.unflatten_variables(x)
-        
+
+        params = self.clip_params(self.descale(x))
+        waypoints = self.build_waypoints(params)
+
         is_valid, violation_info = validate_pitch_rate_constraint(waypoints)
         if not is_valid:
             return 1e8
-        
+
         try:
-            total_fuel, success = self.rocket.rocket_simulate(waypoints, self.burn_calc)
-            
+            total_fuel, success = self.rocket.rocket_simulate(
+                waypoints, self.burn_calc
+            )
+
             if not success:
                 total_fuel += 1e6
-            
+
             fuel_in_atm = self.rocket.last_simulation_fuel_in_atm
             fuel_post = self.rocket.last_simulation_fuel_post
             apoapsis = self.rocket.last_simulation_apoapsis
             periapsis = self.rocket.last_simulation_periapsis
             final_altitude = self.rocket.pos[0] - self.rocket.planet_radius
-            
+
             self.iteration_log.append({
                 'iteration': self.iteration_count,
+                'pitch_end_alt': float(params[0]),
+                'throttle_cutoff_alt': float(params[1]),
+                'power': float(params[2]),
                 'fuel_cost': total_fuel,
                 'atm_fuel': fuel_in_atm,
                 'post_fuel': fuel_post,
                 'final_altitude': final_altitude
             })
-            
+
             self.final_atm_fuel = fuel_in_atm
             self.final_post_fuel = fuel_post
             self.final_apoapsis = apoapsis
             self.final_periapsis = periapsis
-            
+            self.final_params = params
+
             return total_fuel
-        
+
         except Exception as e:
             import traceback
-            print(f"Error in objective function at iteration {self.iteration_count}: {e}")
+            print(f"Error in objective function at iteration "
+                  f"{self.iteration_count}: {e}")
             traceback.print_exc()
             return 1e8
-    
-    def run_optimization(self, method='Nelder-Mead', max_iterations=5000, output_file='trajectory_output.json'):
+
+    def run_optimization(self, method='Nelder-Mead', max_iterations=5000,
+                         output_file='trajectory_output.json'):
         """
-        Run optimization to find minimum-fuel trajectory.
-        
+        Run optimization to find the minimum-fuel trajectory.
+
         Args:
             method: 'Nelder-Mead', 'SLSQP', or 'differential_evolution'
             max_iterations: Maximum iterations for optimizer
             output_file: Path to previous optimization output to warm-start from
-        
+
         Returns:
             (optimal_waypoints, optimal_fuel_cost, convergence_info)
         """
-        n = self.num_waypoints
-        
-        x0 = self._load_or_create_initial_state(output_file, n)
-        
-        bounds = [(0, self.atm_height)] * n + [(0, 90)] * n + [(0, 1)] * n
-        
+        scaled_bounds = [
+            (lo / s, hi / s)
+            for (lo, hi), s in zip(self.bounds, self.PARAM_SCALE)
+        ]
+
         if method == 'differential_evolution':
             result = differential_evolution(
                 self.objective_function,
-                bounds,
+                scaled_bounds,
                 maxiter=max_iterations,
                 seed=42,
                 workers=1,
@@ -378,26 +478,35 @@ class GravityTurnOptimizer:
                 tol=1e-3
             )
         else:
+            x0 = self.scale(self._load_or_create_initial_state(output_file))
+
             result = minimize(
                 self.objective_function,
                 x0,
                 method=method,
-                options={'maxiter': max_iterations, 'xatol': 1e-3, 'ftol': 1e-3}
+                bounds=scaled_bounds,
+                options={'maxiter': max_iterations}
             )
-        
-        optimal_waypoints = self.unflatten_variables(result.x)
+
+        optimal_params = self.clip_params(self.descale(result.x))
+        optimal_waypoints = self.build_waypoints(optimal_params)
         optimal_fuel_cost = result.fun
-        
+
         convergence_info = {
             'method': method,
             'success': result.success,
             'iterations': self.iteration_count,
             'fuel_cost': float(optimal_fuel_cost),
+            'pitch_end_alt': float(optimal_params[0]),
+            'throttle_cutoff_alt': float(optimal_params[1]),
+            'power': float(optimal_params[2]),
             'message': str(result.message) if hasattr(result, 'message') else 'N/A'
         }
-        
+
+        self.final_params = optimal_params
+
         return optimal_waypoints, optimal_fuel_cost, convergence_info
-    
+
     def re_simulate_trajectory(self, waypoints):
         """
         Re-simulate trajectory with optimized waypoints to extract velocities.
@@ -456,6 +565,14 @@ class GravityTurnOptimizer:
                 'target_apoapsis': self.target_apoapsis,
                 'num_waypoints': self.num_waypoints,
                 'optimizer_iterations': self.iteration_count
+            },
+            'parameters': {
+                'pitch_end_alt': (float(self.final_params[0])
+                                  if self.final_params is not None else None),
+                'throttle_cutoff_alt': (float(self.final_params[1])
+                                        if self.final_params is not None else None),
+                'power': (float(self.final_params[2])
+                          if self.final_params is not None else None)
             },
             'waypoints_throttle_input': [
                 {'altitude': alt, 'pitch': pitch, 'throttle': throt}
@@ -516,11 +633,13 @@ def setup_kerbin_rocket():
 
 
 if __name__ == '__main__':
+    import matplotlib.pyplot as plt
+
     rocket, planet = setup_kerbin_rocket()
     
     optimizer = GravityTurnOptimizer(
         rocket, planet,
-        num_waypoints=8,
+        num_waypoints=1000,
         target_periapsis=100000,
         target_apoapsis=100000
     )
@@ -535,6 +654,9 @@ if __name__ == '__main__':
     print(f"Final fuel cost (Initial: {fuel_cost:.2f} kg)")
     print(f"  - In Atmosphere: {optimizer.final_atm_fuel:.2f} kg")
     print(f"  - Orbit corrections: {optimizer.final_post_fuel:.2f} kg")
+    print(f"Optimal pitch_end_alt: {conv_info['pitch_end_alt']:.2f} m")
+    print(f"Optimal throttle_cutoff_alt: {conv_info['throttle_cutoff_alt']:.2f} m")
+    print(f"Optimal power: {conv_info['power']:.4f}")
     print(f"Final apoapsis: {optimizer.final_apoapsis:.2f} m")
     print(f"Final periapsis: {optimizer.final_periapsis:.2f} m")
     print(f"Iterations: {conv_info['iterations']}")
@@ -554,3 +676,22 @@ if __name__ == '__main__':
     )
     
     print("Trajectory exported to trajectory_output.json")
+
+    rocket.rocket_simulate(optimal_waypoints, optimizer.burn_calc)
+
+    t = rocket.t_list
+    n = len(t)
+    series = [
+        (rocket.r_list[:n], "Altitude vs Time", "Altitude (m)"),
+        (rocket.pitch_list[:n], "Pitch vs Time", "Pitch (deg)"),
+        (rocket.thrust_list[:n], "Thrust vs Time", "Thrust (N)")
+    ]
+    for data, title, ylabel in series:
+        plt.figure()
+        plt.plot(t, data)
+        plt.title(title)
+        plt.xlabel("Time (s)")
+        plt.ylabel(ylabel)
+        plt.grid(True)
+
+    plt.show()
