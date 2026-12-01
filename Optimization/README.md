@@ -29,13 +29,22 @@ During atmospheric flight, pitch and throttle are linearly interpolated between 
    - **Throttle bounds**: 0 to 1
    - **Altitude bounds**: 0 to 70,000 m
    - **Orbit target**: periapsis ≥ 100 km, apoapsis ≥ 100 km
+   - **Dynamic pressure**: optional max-Q throttle limiter (see below)
 
-4. **Optimization**:
+4. **Max-Q Throttle Limiter** (`rocket_model.py`):
+   - Throttles back when dynamic pressure exceeds `q_limit`
+   - `throttle_floor` bounds how far it may throttle down
+   - Disabled by default (`q_limit=0`), so direct `Rocket` use is unaffected
+
+5. **Optimization**:
    - `scipy.optimize.minimize` with Nelder-Mead or SLSQP
    - Alternative: `differential_evolution` for more global search
    - Objective: minimize total propellant consumed
+   - Simplex methods are restarted from their own result (`restarts`, default
+     6) because Nelder-Mead reports success with a collapsed simplex well off
+     the optimum
 
-5. **Output Export**:
+6. **Output Export**:
    - JSON format with throttle waypoints (optimizer input)
    - JSON format with velocity waypoints (KSP autopilot output)
    - Optimization metadata and iteration history
@@ -45,6 +54,7 @@ During atmospheric flight, pitch and throttle are linearly interpolated between 
 - **`rocket_model.py`**: Core dynamics simulator
   - `Engine`: KSP engine model with ISP interpolation
   - `Rocket`: 2-stage rocket with polar coordinate dynamics
+  - `Rocket.dynamic_pressure()` / `Rocket.apply_q_limit()`: max-Q limiter
   - `validate_pitch_rate_constraint()`: Constraint checker
 
 - **`planet_model.py`**: Planet and atmosphere models
@@ -126,12 +136,36 @@ Edit `setup_kerbin_rocket()` in `optimization.py` to customize:
 
 ### Optimization Loop
 
+The optimizer searches five scalar parameters:
+
+| Parameter | Meaning |
+|---|---|
+| `pitch_end_alt` | altitude where pitch reaches 0 deg (m) |
+| `throttle_cutoff_alt` | altitude where the engine is cut (m) |
+| `power` | pitch-law exponent, >= 1 |
+| `q_limit` | dynamic-pressure throttle limit (Pa) |
+| `throttle_floor` | lower bound the limiter may throttle to |
+
 1. **Unflatten** optimization vector `x` into waypoint list
 2. **Validate** pitch-rate constraints
-3. **Simulate** gravity turn from surface to 70 km altitude
-4. **Calculate** post-atmospheric burns analytically
-5. **Return** total fuel cost (or penalty if constraints violated)
-6. **Repeat** until convergence
+3. **Apply** the limiter parameters to the rocket
+4. **Simulate** gravity turn from surface to 70 km altitude
+5. **Calculate** post-atmospheric burns analytically
+6. **Return** total fuel cost (or penalty if constraints violated)
+7. **Repeat** until convergence, then restart the simplex
+
+### Why the limiter exists
+
+With a step throttle law the only way to trade drag against gravity losses is
+to move the cutoff altitude, leaving the vehicle at full thrust through max-Q
+where drag loss is largest. A full sweep of the 3-parameter family bottoms out
+at ~8514 kg. Allowing the optimizer to throttle back through the dense layer
+reaches ~8503 kg, a ~61 kg saving against the previous 8563.44 kg result, with
+max-Q reduced from 95.5 kPa to ~65 kPa.
+
+Note that the objective is multimodal in `q_limit`: starting from a
+non-binding limit converges roughly 26 kg worse than starting with the limiter
+engaged, which is why `DEFAULT_Q_LIMIT` seeds an engaged limiter.
 
 ### Burn Calculations
 
@@ -172,3 +206,11 @@ Output includes:
 - 8-10 waypoints usually provides good convergence without excessive computation
 - Pitch-rate constraint (±5°/500m) prevents unrealistic maneuvers but can be adjusted
 - Post-atmospheric calculations assume no atmospheric drag after 70 km
+- Post-atmospheric burns are impulsive and drag-free, so they are cheaper per
+  kg than atmospheric ones. The optimizer will shift work into that phase:
+  capping post-atmospheric fuel near the old 546 kg still yields ~48 kg of the
+  ~61 kg saving, so most but not all of it is independent of that idealization.
+- Reported fuel can exceed tank capacity by design; `_estimate_additional_fuel`
+  spends "ghost" fuel so the optimizer keeps receiving a useful gradient
+  instead of a flat penalty, and a total above capacity is the intended signal
+  to a human that the trajectory is not flyable
