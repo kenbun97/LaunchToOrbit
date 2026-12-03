@@ -11,8 +11,8 @@ FUNCTION DisplayPrelaunchScreen {
     PRINT "Target RAAN: " + MISSION_CONFIG["TARGET_RAAN"] + "°".
     PRINT "Target Arg of Periapsis: " + MISSION_CONFIG["TARGET_ARG_OF_PERIAPSIS"] + "°".
     PRINT "".
-    PRINT "Gravity Turn Aggressiveness: " + MISSION_CONFIG["GRAVITY_TURN_AGGRESSIVENESS"].
-    PRINT "Gravity Turn Waypoints: " + MISSION_CONFIG["GRAVITY_TURN_WAYPOINTS"].
+    PRINT "Trajectory Waypoints: " + TRAJECTORY_WAYPOINTS:LENGTH.
+    PRINT "Throttle Cutoff Altitude: " + ROUND(THROTTLE_CUTOFF_ALTITUDE, 1) + " m".
     PRINT "".
     PRINT "Launch Site Latitude: " + ROUND(MISSION_CONFIG["LAUNCH_SITE_LATITUDE"], 2) + "°".
     PRINT "Launch Site Longitude: " + ROUND(MISSION_CONFIG["LAUNCH_SITE_LONGITUDE"], 2) + "°".

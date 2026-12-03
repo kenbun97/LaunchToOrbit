@@ -724,7 +724,7 @@ def setup_kerbin_rocket():
     rocket = Rocket(
         mi=[stage0_mi, stage1_mi],
         mf=[stage0_mf, stage1_mf],
-        A=[1.0, 0.5],
+        A=[1.248, 1.248],
         planet=planet,
         mu=kerbin_mu,
         pos=[kerbin_radius, 0],

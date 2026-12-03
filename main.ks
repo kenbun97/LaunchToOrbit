@@ -39,7 +39,11 @@ IF NOT RunSetupWizard() {
     SET GUIDANCE_STATE TO "DISENGAGED".
 }
 
-GenerateGravityTurnWaypoints().
+IF NOT LoadTrajectory() {
+    PRINT "Trajectory load failed. Aborting.".
+    SET GUIDANCE_STATE TO "DISENGAGED".
+}
+
 UpdateActiveEngines().
 
 DisplayPrelaunchScreen().
@@ -74,20 +78,11 @@ UNTIL GUIDANCE_STATE = "DISENGAGED" {
     }
     ELSE IF GUIDANCE_STATE = "LAUNCH" {
         SET AUTOPILOT_ACTIVE TO TRUE.
-        ExecuteVerticalAscent().
-        WAIT 0.01.
-    }
-    ELSE IF GUIDANCE_STATE = "VERTICAL_ASCENT" {
-        SET AUTOPILOT_ACTIVE TO TRUE.
-        ExecuteVerticalAscent().
-        MonitorStaging().
-        CollectTelemetrySample().
+        ExecuteGravityTurn().
         WAIT 0.01.
     }
     ELSE IF GUIDANCE_STATE = "GRAVITY_TURN" {
         SET AUTOPILOT_ACTIVE TO TRUE.
-        LOCAL desired_pitch IS InterpolateGravityTurn(SHIP:ALTITUDE).
-        SET TARGET_PITCH TO 90 - desired_pitch.
         ExecuteGravityTurn().
         MonitorStaging().
         CollectTelemetrySample().

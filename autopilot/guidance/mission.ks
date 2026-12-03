@@ -12,36 +12,27 @@ GLOBAL APOAPSIS_CONTROL_STATE IS LEXICON(
     "WARP_INITIATED", FALSE
 ).
 GLOBAL ATMOSPHERE_EXIT_TIME IS 0.
-GLOBAL GRAVITY_TURN_PROGRESS IS 0.
 
-FUNCTION ExecuteVerticalAscent {
-    SET TARGET_PITCH TO 90 - DEFAULTS["VERTICAL_ASCENT_PITCH"].
-    SET TARGET_HEADING TO 90.
-    SET TARGET_ROLL TO 270.
-    
-    SetThrottle(1.0).
-    SetAttitudeTarget(TARGET_HEADING, TARGET_PITCH, TARGET_ROLL).
-}
-
+// Tracks the optimized ascent trajectory loaded from the trajectory file.
+// The waypoint index advances whenever the vehicle climbs above the altitude
+// of the next waypoint, at which point that waypoint's pitch and throttle
+// inputs are applied.
 FUNCTION ExecuteGravityTurn {
-    IF CURRENT_WAYPOINT_INDEX = 0 {
-        SET CURRENT_WAYPOINT_INDEX TO 1.
+    IF NOT TRAJECTORY_LOADED {
+        ExecuteAbort("Ascent trajectory not loaded").
+        RETURN.
     }
-    
-    LOCAL gravity_turn_cutoff_altitude IS MISSION_CONFIG["TARGET_APOAPSIS"] - MAX(5000, 0.05 * MISSION_CONFIG["TARGET_APOAPSIS"]).
-    LOCAL alt_range IS gravity_turn_cutoff_altitude - MISSION_CONFIG["GRAVITY_TURN_START_ALTITUDE"].
-    LOCAL current_alt IS SHIP:ALTITUDE - MISSION_CONFIG["GRAVITY_TURN_START_ALTITUDE"].
-    SET GRAVITY_TURN_PROGRESS TO CURRENT(current_alt / alt_range, 0, 1).
-    
-    LOCAL pitch_at_start IS 90 - DEFAULTS["VERTICAL_ASCENT_PITCH"].
-    LOCAL pitch_at_apoapsis IS 0.
-    LOCAL smoothstep IS 10 * (GRAVITY_TURN_PROGRESS ^ 3) - 15 * (GRAVITY_TURN_PROGRESS ^ 4) + 6 * (GRAVITY_TURN_PROGRESS ^ 5).
-    
-    SET TARGET_PITCH TO pitch_at_start + (pitch_at_apoapsis - pitch_at_start) * smoothstep.
+
+    AdvanceTrajectoryWaypoint(SHIP:ALTITUDE).
+
+    LOCAL waypoint IS GetCurrentWaypoint().
+
+    // Trajectory pitch is measured above the horizon, matching HEADING().
+    SET TARGET_PITCH TO waypoint["PITCH"].
     SET TARGET_HEADING TO 90.
     SET TARGET_ROLL TO 270.
-    
-    SetThrottle(5 * (MISSION_CONFIG["TARGET_APOAPSIS"] - SHIP:APOAPSIS) / MISSION_CONFIG["TARGET_APOAPSIS"]).
+
+    SetThrottle(waypoint["THROTTLE"]).
     SetAttitudeTarget(TARGET_HEADING, TARGET_PITCH, TARGET_ROLL).
 }
 

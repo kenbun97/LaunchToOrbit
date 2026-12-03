@@ -46,16 +46,11 @@ FUNCTION UpdateState {
             print "T - " + x.
             WAIT 1.
         }
-        StateTransition("VERTICAL_ASCENT").
-    }
-    ELSE IF GUIDANCE_STATE = "VERTICAL_ASCENT" {
-        IF SHIP:ALTITUDE >= MISSION_CONFIG["GRAVITY_TURN_START_ALTITUDE"] {
-            StateTransition("GRAVITY_TURN").
-        }
+        StateTransition("GRAVITY_TURN").
     }
     ELSE IF GUIDANCE_STATE = "GRAVITY_TURN" {
-        IF SHIP:APOAPSIS >= (MISSION_CONFIG["TARGET_APOAPSIS"] - DEFAULTS["COASTING_OVERSHOOT_MARGIN"]) {
-            //StateTransition("APOAPSIS_TARGETING").
+        // The optimized trajectory ends the ascent burn at this altitude.
+        IF SHIP:ALTITUDE > THROTTLE_CUTOFF_ALTITUDE {
             StateTransition("COAST_TO_APOAPSIS").
         }
     }

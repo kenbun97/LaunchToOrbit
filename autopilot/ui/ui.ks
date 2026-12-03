@@ -399,7 +399,8 @@ FUNCTION UI_UPDATE {
         ROUND(SHIP:VERTICALSPEED, 1):TOSTRING:PADLEFT(8) + " m/s".
 
     SET ui_waypoint_label:TEXT TO
-        "Waypoint: " + GRAVITY_TURN_PROGRESS.
+        "Waypoint: " + CURRENT_WAYPOINT_INDEX +
+        " / " + TRAJECTORY_WAYPOINTS:LENGTH.
 
     // Attitude.
     SET ui_heading_label:TEXT TO

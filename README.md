@@ -6,7 +6,7 @@ A complete autonomous launch and orbital insertion system for Kerbal Space Progr
 
 - **Phases 1-5 Implementation**: Foundation, staging manager, flight controller, launch guidance, and orbital insertion
 - **Multi-Stage Support**: Handles simple stages, parallel boosters, and complex staging configurations
-- **Gravity Turn Execution**: Smooth altitude-based waypoint tracking with smoothstep interpolation
+- **Gravity Turn Execution**: Altitude-indexed pitch and throttle waypoints loaded from the optimizer's `trajectory_output.json`
 - **Orbital Insertion**: Apoapsis targeting with coasting strategy and periapsis correction
 - **Comprehensive Telemetry**: 10 Hz CSV logging with mission metadata
 - **Safety Systems**: Abort handling, preflight validation, sensor verification
@@ -27,7 +27,7 @@ autopilot/
 │   ├── state_machine.ks   # State machine logic
 │   ├── mission.ks         # Mission phase execution
 │   ├── launch_window.ks   # Launch window calculation
-│   ├── trajectory.ks      # Gravity turn trajectory generation
+│   ├── trajectory.ks      # Optimized ascent trajectory loading and waypoint tracking
 │   └── orbital_guidance.ks # Orbital mechanics calculations
 ├── control/               # Flight control subsystem
 │   ├── attitude.ks        # Attitude control with PID
@@ -94,15 +94,14 @@ autopilot/
 2. **PREFLIGHT_VALIDATION**: Verify sensors and mission parameters
 3. **WAITING_FOR_LAUNCH_WINDOW**: Ready for manual launch trigger
 4. **LAUNCH**: Release all launch locks
-5. **VERTICAL_ASCENT**: Hold 1° pitch from zenith
-6. **GRAVITY_TURN**: Track altitude-based waypoints with smooth interpolation
-7. **APOAPSIS_TARGETING**: Reduce throttle as target apoapsis approached
-8. **COAST_TO_APOAPSIS**: Zero throttle coast until apoapsis
-9. **ORBITAL_INSERTION**: Execute prograde burn at apoapsis
-10. **ORBIT_CORRECTION**: Check and correct orbital elements (max 3 burns)
-11. **MISSION_COMPLETE**: Log completion and prepare disengagement
-12. **ABORTING**: Emergency abort with telemetry flush
-13. **DISENGAGED**: Manual flight control restored
+5. **GRAVITY_TURN**: Track the optimized altitude-indexed waypoints from `trajectory_output.json`; exits when altitude exceeds `throttle_cutoff_alt`
+6. **APOAPSIS_TARGETING**: Reduce throttle as target apoapsis approached
+7. **COAST_TO_APOAPSIS**: Zero throttle coast until apoapsis
+8. **ORBITAL_INSERTION**: Execute prograde burn at apoapsis
+9. **ORBIT_CORRECTION**: Check and correct orbital elements (max 3 burns)
+10. **MISSION_COMPLETE**: Log completion and prepare disengagement
+11. **ABORTING**: Emergency abort with telemetry flush
+12. **DISENGAGED**: Manual flight control restored
 
 ## Telemetry Output
 
