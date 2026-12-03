@@ -32,7 +32,28 @@ FUNCTION ExecuteGravityTurn {
     SET TARGET_HEADING TO 90.
     SET TARGET_ROLL TO 270.
 
-    SetThrottle(waypoint["THROTTLE"]).
+    // Dynamic-pressure throttle limiter, matching Rocket.apply_q_limit in the
+    // optimizer. Whenever q exceeds q_limit the commanded throttle is scaled by
+    // q_limit / q, the first-order correction that reduces thrust in proportion
+    // to the overshoot instead of cutting it outright. throttle_floor bounds how
+    // far the limiter may throttle down, and the limiter only ever reduces
+    // throttle: a commanded zero stays zero and the floor never raises throttle
+    // above what was commanded.
+    LOCAL commanded_throttle IS waypoint["THROTTLE"].
+    LOCAL q_limit IS GetTrajectoryParameter("q_limit", 0).
+    LOCAL throttle_floor IS GetTrajectoryParameter("throttle_floor", 0).
+
+    IF q_limit > 0 AND commanded_throttle > 0 {
+        // SHIP:Q is in atmospheres; convert to Pa to match the optimizer.
+        LOCAL q IS SHIP:Q * 101325.
+
+        IF q > q_limit {
+            LOCAL limited IS commanded_throttle * (q_limit / q).
+            SET commanded_throttle TO MAX(limited, MIN(throttle_floor, commanded_throttle)).
+        }
+    }
+
+    SetThrottle(commanded_throttle).
     SetAttitudeTarget(TARGET_HEADING, TARGET_PITCH, TARGET_ROLL).
 }
 

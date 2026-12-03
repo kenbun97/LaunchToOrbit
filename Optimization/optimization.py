@@ -5,6 +5,97 @@ from rocket_model import Engine, Rocket, validate_pitch_rate_constraint
 from planet_model import Atmosphere, Planet
 
 
+# kOS's READJSON is not a general JSON parser. It only reads back the dump
+# format that WRITEJSON produces, in which every object carries a "$type" key
+# naming the kOS class to rebuild. Deserializing an object without that key
+# fails with "Type information missing", so a plain json.dump of nested dicts
+# and lists cannot be loaded in-game.
+#
+# The dump format is:
+#   Lexicon  -> {"entries": [key0, value0, key1, value1, ...], "$type": ...}
+#   List     -> {"items": [value0, value1, ...], "$type": ...}
+#   string   -> {"value": "...", "$type": ...}
+# Numbers and booleans are written as bare JSON primitives; kOS converts those
+# back through Structure.FromPrimitive without needing a type tag.
+KOS_TYPE_KEY = '$type'
+KOS_LEXICON_TYPE = 'kOS.Safe.Encapsulation.Lexicon'
+KOS_LIST_TYPE = 'kOS.Safe.Encapsulation.ListValue'
+KOS_STRING_TYPE = 'kOS.Safe.Encapsulation.StringValue'
+
+
+def to_kos_dump(value):
+    """
+    Convert a plain Python structure into the kOS serialization dump format
+    that READJSON accepts.
+
+    Numbers are emitted as bare JSON primitives, so numpy scalars are cast to
+    native float/int first; json cannot encode numpy types directly.
+    """
+    if isinstance(value, dict):
+        entries = []
+        for key, item in value.items():
+            entries.append(to_kos_dump(str(key)))
+            entries.append(to_kos_dump(item))
+        return {'entries': entries, KOS_TYPE_KEY: KOS_LEXICON_TYPE}
+
+    if isinstance(value, (list, tuple)):
+        return {
+            'items': [to_kos_dump(item) for item in value],
+            KOS_TYPE_KEY: KOS_LIST_TYPE,
+        }
+
+    if isinstance(value, str):
+        return {'value': value, KOS_TYPE_KEY: KOS_STRING_TYPE}
+
+    # bool before the numeric branch: bool is a subclass of int.
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+
+    if isinstance(value, (float, np.floating)):
+        return float(value)
+
+    if value is None:
+        # kOS has no null. Writing one would deserialize into something the
+        # ascent scripts cannot use, so drop it to a type they can test for.
+        return 0
+
+    raise TypeError(f"Cannot serialize {type(value)!r} to the kOS dump format")
+
+
+def from_kos_dump(value):
+    """
+    Inverse of to_kos_dump: turn a kOS dump back into plain Python.
+
+    Values without a "$type" tag are passed through unchanged, so this also
+    reads the plain-JSON files written before the kOS format was adopted.
+    """
+    if isinstance(value, list):
+        return [from_kos_dump(item) for item in value]
+
+    if not isinstance(value, dict):
+        return value
+
+    kos_type = value.get(KOS_TYPE_KEY)
+
+    if kos_type == KOS_LEXICON_TYPE:
+        entries = value.get('entries', [])
+        return {
+            from_kos_dump(entries[i]): from_kos_dump(entries[i + 1])
+            for i in range(0, len(entries) - 1, 2)
+        }
+
+    if kos_type == KOS_LIST_TYPE:
+        return [from_kos_dump(item) for item in value.get('items', [])]
+
+    if kos_type == KOS_STRING_TYPE:
+        return value.get('value')
+
+    return {key: from_kos_dump(item) for key, item in value.items()}
+
+
 class PostAtmosphericBurnCalculator:
     """
     Calculates fuel required for post-atmospheric burns to reach target orbit.
@@ -393,7 +484,7 @@ class GravityTurnOptimizer:
         if os.path.exists(output_file):
             try:
                 with open(output_file, 'r') as f:
-                    data = json.load(f)
+                    data = from_kos_dump(json.load(f))
 
                 params = data.get('parameters', {})
                 pitch_end_alt = params.get('pitch_end_alt')
@@ -653,7 +744,10 @@ class GravityTurnOptimizer:
                       metadata=None):
         """
         Export optimized trajectory to JSON file.
-        
+
+        The file is written in the kOS serialization dump format so that
+        READJSON in trajectory.ks can load it. See to_kos_dump.
+
         Args:
             waypoints: List of (altitude, pitch, throttle) waypoints
             altitude_velocity_pairs: List of (altitude, pitch, velocity) pairs
@@ -691,7 +785,7 @@ class GravityTurnOptimizer:
         }
         
         with open(output_path, 'w') as f:
-            json.dump(output, f, indent=2)
+            json.dump(to_kos_dump(output), f, indent=2)
 
 
 def setup_kerbin_rocket():
