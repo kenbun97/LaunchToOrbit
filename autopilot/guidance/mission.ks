@@ -25,10 +25,10 @@ FUNCTION ExecuteGravityTurn {
 
     AdvanceTrajectoryWaypoint(SHIP:ALTITUDE).
 
-    LOCAL waypoint IS GetCurrentWaypoint().
+    LOCAL _waypoint IS GetCurrentWaypoint().
 
     // Trajectory pitch is measured above the horizon, matching HEADING().
-    SET TARGET_PITCH TO waypoint["PITCH"].
+    SET TARGET_PITCH TO _waypoint["PITCH"].
     SET TARGET_HEADING TO 90.
     SET TARGET_ROLL TO 270.
 
@@ -39,16 +39,16 @@ FUNCTION ExecuteGravityTurn {
     // far the limiter may throttle down, and the limiter only ever reduces
     // throttle: a commanded zero stays zero and the floor never raises throttle
     // above what was commanded.
-    LOCAL commanded_throttle IS waypoint["THROTTLE"].
+    LOCAL commanded_throttle IS _waypoint["THROTTLE"].
     LOCAL q_limit IS GetTrajectoryParameter("q_limit", 0).
     LOCAL throttle_floor IS GetTrajectoryParameter("throttle_floor", 0).
 
     IF q_limit > 0 AND commanded_throttle > 0 {
         // SHIP:Q is in atmospheres; convert to Pa to match the optimizer.
-        LOCAL q IS SHIP:Q * 101325.
+        LOCAL _q IS SHIP:Q * 101325.
 
-        IF q > q_limit {
-            LOCAL limited IS commanded_throttle * (q_limit / q).
+        IF _q > q_limit {
+            LOCAL limited IS commanded_throttle * (q_limit / _q).
             SET commanded_throttle TO MAX(limited, MIN(throttle_floor, commanded_throttle)).
         }
     }

@@ -23,24 +23,6 @@ FUNCTION LoadTrajectory {
 
     LOCAL trajectory_data IS READJSON(trajectory_path).
 
-    IF NOT trajectory_data:HASKEY("waypoints_throttle_input") {
-        PRINT "ERROR: Trajectory file is missing waypoints_throttle_input.".
-        RETURN FALSE.
-    }
-
-    FOR waypoint IN trajectory_data["waypoints_throttle_input"] {
-        TRAJECTORY_WAYPOINTS:ADD(LEXICON(
-            "ALTITUDE", waypoint["altitude"],
-            "PITCH", waypoint["pitch"],
-            "THROTTLE", waypoint["throttle"]
-        )).
-    }
-
-    IF TRAJECTORY_WAYPOINTS:LENGTH = 0 {
-        PRINT "ERROR: Trajectory file contains no waypoints.".
-        RETURN FALSE.
-    }
-
     IF trajectory_data:HASKEY("parameters") {
         SET TRAJECTORY_PARAMETERS TO trajectory_data["parameters"].
     }
@@ -57,6 +39,28 @@ FUNCTION LoadTrajectory {
             TRAJECTORY_WAYPOINTS[TRAJECTORY_WAYPOINTS:LENGTH - 1]["ALTITUDE"].
         PRINT "WARNING: throttle_cutoff_alt missing. Using final waypoint altitude.".
     }
+
+    IF NOT trajectory_data:HASKEY("waypoints_throttle_input") {
+        PRINT "ERROR: Trajectory file is missing waypoints_throttle_input.".
+        RETURN FALSE.
+    }
+
+    FOR waypoint IN trajectory_data["waypoints_throttle_input"] {
+        IF waypoint["altitude"] > THROTTLE_CUTOFF_ALTITUDE {
+            BREAK.
+        }
+        TRAJECTORY_WAYPOINTS:ADD(LEXICON(
+            "ALTITUDE", waypoint["altitude"],
+            "PITCH", waypoint["pitch"],
+            "THROTTLE", waypoint["throttle"]
+        )).
+    }
+
+    IF TRAJECTORY_WAYPOINTS:LENGTH = 0 {
+        PRINT "ERROR: Trajectory file contains no waypoints.".
+        RETURN FALSE.
+    }
+
 
     SET TRAJECTORY_LOADED TO TRUE.
 

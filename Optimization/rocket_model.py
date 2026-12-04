@@ -268,7 +268,7 @@ class Rocket:
         self.att_dot = change / dt
         return
 
-    def rocket_update(self, throt, attitude_inp, dt, Cd=0.22):
+    def rocket_update(self, throt, attitude_inp, dt, Cd=0.19):
         """
         Advance rocket simulation by dt seconds.
 
