@@ -31,49 +31,45 @@ FUNCTION CreateTelemetryFile {
 
     LOG header TO TELEMETRY_FILENAME.
 
+    SET TELEMETRY_FILE TO OPEN(TELEMETRY_FILENAME).
+    SET TELEMETRY_STATUS TO "RECORDING".
+
     PRINT "Telemetry file created: " + TELEMETRY_FILENAME.
 }
 
 
-FUNCTION WriteTelemetryBuffer {
+FUNCTION WriteTelemetrySample {
+    PARAMETER sample.
+
     IF TELEMETRY_FILE = 0 {
         RETURN.
     }
-    
-    LOCAL buffer IS GetTelemetryBuffer().
-    SET TELEMETRY_STATUS TO "RECORDING".
-    
-    FOR sample IN buffer {
-        LOCAL line IS sample["UT"] + "," + sample["MET"] + "," + sample["VESSEL_NAME"] + "," + sample["GUIDANCE_STATE"] + "," + sample["WAYPOINT_INDEX"].
-        
-        SET line TO line + "," + sample["ALTITUDE"] + "," + sample["LATITUDE"] + "," + sample["LONGITUDE"].
-        SET line TO line + "," + sample["POSITION_X"] + "," + sample["POSITION_Y"] + "," + sample["POSITION_Z"].
-        SET line TO line + "," + sample["VELOCITY"] + "," + sample["VELOCITY_X"] + "," + sample["VELOCITY_Y"] + "," + sample["VELOCITY_Z"].
-        SET line TO line + "," + sample["VERTICAL_VELOCITY"].
-        SET line TO line + "," + sample["TARGET_HEADING"] + "," + sample["MEASURED_HEADING"].
-        SET line TO line + "," + sample["TARGET_PITCH"] + "," + sample["MEASURED_PITCH"].
-        SET line TO line + "," + sample["TARGET_ROLL"] + "," + sample["MEASURED_ROLL"].
-        SET line TO line + "," + sample["THROTTLE_COMMAND"] + "," + sample["THROTTLE_ACTUAL"].
-        SET line TO line + "," + sample["TOTAL_THRUST"] + "," + sample["THRUST_X"] + "," + sample["THRUST_Y"] + "," + sample["THRUST_Z"].
-        SET line TO line + "," + sample["VESSEL_MASS"] + "," + sample["CURRENT_STAGE"] + "," + sample["ACTIVE_ENGINE_COUNT"].
-        SET line TO line + "," + sample["STAGE_DELTA_V"] + "," + sample["APOAPSIS"] + "," + sample["PERIAPSIS"].
-        SET line TO line + "," + sample["SEMIMAJOR_AXIS"] + "," + sample["ECCENTRICITY"].
-        SET line TO line + "," + sample["INCLINATION"] + "," + sample["RAAN"] + "," + sample["ARG_OF_PERIAPSIS"].
-        SET line TO line + "," + sample["ORBITAL_PERIOD"].
-        SET line TO line + "," + sample["AIR_DENSITY"] + "," + sample["AIR_RELATIVE_VELOCITY"] + "," + sample["DYNAMIC_PRESSURE"].
-        SET line TO line + "," + sample["GRAVITY_MAGNITUDE"].
-        
-        TELEMETRY_FILE:WRITELN(line).
-    }
-    
-    ClearTelemetryBuffer().
+
+    LOCAL line IS sample["UT"] + "," + sample["MET"] + "," + sample["VESSEL_NAME"] + "," + sample["GUIDANCE_STATE"] + "," + sample["WAYPOINT_INDEX"].
+
+    SET line TO line + "," + sample["ALTITUDE"] + "," + sample["LATITUDE"] + "," + sample["LONGITUDE"].
+    SET line TO line + "," + sample["POSITION_X"] + "," + sample["POSITION_Y"] + "," + sample["POSITION_Z"].
+    SET line TO line + "," + sample["VELOCITY"] + "," + sample["VELOCITY_X"] + "," + sample["VELOCITY_Y"] + "," + sample["VELOCITY_Z"].
+    SET line TO line + "," + sample["VERTICAL_VELOCITY"].
+    SET line TO line + "," + sample["TARGET_HEADING"] + "," + sample["MEASURED_HEADING"].
+    SET line TO line + "," + sample["TARGET_PITCH"] + "," + sample["MEASURED_PITCH"].
+    SET line TO line + "," + sample["TARGET_ROLL"] + "," + sample["MEASURED_ROLL"].
+    SET line TO line + "," + sample["THROTTLE_COMMAND"] + "," + sample["THROTTLE_ACTUAL"].
+    SET line TO line + "," + sample["TOTAL_THRUST"] + "," + sample["THRUST_X"] + "," + sample["THRUST_Y"] + "," + sample["THRUST_Z"].
+    SET line TO line + "," + sample["VESSEL_MASS"] + "," + sample["CURRENT_STAGE"] + "," + sample["ACTIVE_ENGINE_COUNT"].
+    SET line TO line + "," + sample["STAGE_DELTA_V"] + "," + sample["APOAPSIS"] + "," + sample["PERIAPSIS"].
+    SET line TO line + "," + sample["SEMIMAJOR_AXIS"] + "," + sample["ECCENTRICITY"].
+    SET line TO line + "," + sample["INCLINATION"] + "," + sample["RAAN"] + "," + sample["ARG_OF_PERIAPSIS"].
+    SET line TO line + "," + sample["ORBITAL_PERIOD"].
+    SET line TO line + "," + sample["AIR_DENSITY"] + "," + sample["AIR_RELATIVE_VELOCITY"] + "," + sample["DYNAMIC_PRESSURE"].
+    SET line TO line + "," + sample["GRAVITY_MAGNITUDE"].
+
+    TELEMETRY_FILE:WRITELN(line).
 }
 
 FUNCTION CloseTelemetryFile {
     SET TELEMETRY_STATUS TO "INACTIVE".
     IF TELEMETRY_FILE <> 0 {
-        WriteTelemetryBuffer().
-        TELEMETRY_FILE:CLOSE().
         SET TELEMETRY_FILE TO 0.
         PRINT "Telemetry file closed.".
     }

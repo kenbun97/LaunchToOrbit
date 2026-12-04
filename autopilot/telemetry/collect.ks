@@ -1,7 +1,6 @@
 GLOBAL TELEMETRY_DATA IS LEXICON(
     "LAST_SAMPLE_TIME", 0,
-    "SAMPLE_INTERVAL", 0.1,
-    "BUFFER", LIST()
+    "SAMPLE_INTERVAL", 0.1
 ).
 
 GLOBAL MEASURED_PITCH IS 0.
@@ -11,7 +10,6 @@ GLOBAL MEASURED_THRUST IS 0.
 
 FUNCTION InitTelemetrySystem {
     SET TELEMETRY_DATA["SAMPLE_INTERVAL"] TO 1.0 / DEFAULTS["LOOP_FREQUENCY"].
-    SET TELEMETRY_DATA["BUFFER"] TO LIST().
     PRINT "Telemetry system initialized.".
 }
 
@@ -118,14 +116,6 @@ FUNCTION CollectTelemetrySample {
             / ((SHIP:ALTITUDE + SHIP:BODY:RADIUS) ^ 2)
     ).
     
-    TELEMETRY_DATA["BUFFER"]:ADD(sample).
+    WriteTelemetrySample(sample).
     RETURN TRUE.
-}
-
-FUNCTION GetTelemetryBuffer {
-    RETURN TELEMETRY_DATA["BUFFER"].
-}
-
-FUNCTION ClearTelemetryBuffer {
-    SET TELEMETRY_DATA["BUFFER"] TO LIST().
 }

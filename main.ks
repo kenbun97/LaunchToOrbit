@@ -118,7 +118,6 @@ UNTIL GUIDANCE_STATE = "DISENGAGED" {
     ELSE IF GUIDANCE_STATE = "MISSION_COMPLETE" {
         SET AUTOPILOT_ACTIVE TO TRUE.
         ExecuteMissionComplete().
-        WriteTelemetryBuffer().
         CollectTelemetrySample().
         WAIT 0.1.
     }

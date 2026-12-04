@@ -9,7 +9,6 @@ FUNCTION ExecuteAbort {
     UNLOCK STEERING.
     UNLOCK THROTTLE.
     
-    WriteTelemetryBuffer().
     CloseTelemetryFile().
     
     FOR i IN RANGE(0, DEFAULTS["ABORT_BEEP_COUNT"]) {
