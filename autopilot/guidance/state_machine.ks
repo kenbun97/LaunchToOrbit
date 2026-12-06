@@ -19,7 +19,7 @@ FUNCTION StateTransition {
 }
 
 FUNCTION UpdateState {
-    IF CONTROL_STATE["ABORT_REQUESTED"] {
+    IF CONTROL_STATE["ABORT_REQUESTED"] OR ui_abort_requested {
         IF GUIDANCE_STATE <> "DISENGAGED" {
             ExecuteAbort("Abort requested").
         }

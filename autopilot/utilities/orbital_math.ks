@@ -96,3 +96,16 @@ FUNCTION stage_burn_time {
     IF flow <= 0 RETURN 0.
     RETURN (SHIP:MASS - SHIP:DRYMASS) / flow.
 }
+
+FUNCTION getStageFuelMass {
+  LOCAL fuelMass IS 0.
+  LOCAL fuelTypes IS LIST("LIQUIDFUEL", "OXIDIZER", "SOLIDFUEL").
+
+  FOR res IN STAGE:RESOURCES {
+    IF fuelTypes:CONTAINS(res:NAME) {
+      SET fuelMass TO fuelMass + (res:AMOUNT * res:DENSITY).
+    }
+  }
+  
+  RETURN fuelMass * 1000. // Returns mass in metric tonnes (kg)
+}

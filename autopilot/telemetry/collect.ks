@@ -65,55 +65,30 @@ FUNCTION CollectTelemetrySample {
         SET air_density TO 2 * dynamic_pressure_pa / (air_speed ^ 2).
     }
 
+    // Ferram Mod
+    LOCAL _cd TO 0.
+    IF ADDONS:FAR:AVAILABLE {
+        SET _cd TO ADDONS:FAR:DRAGCOEF.
+    }.
+
     LOCAL approximate_thrust_vector IS forward_vector * MEASURED_THRUST.
 
-
     LOCAL sample IS LEXICON(
-        "UT", current_time,
         "MET", MISSIONTIME,
-        "VESSEL_NAME", SHIP:NAME,
-        "GUIDANCE_STATE", GUIDANCE_STATE,
-        "WAYPOINT_INDEX", CURRENT_WAYPOINT_INDEX,
         "ALTITUDE", SHIP:ALTITUDE,
         "LATITUDE", SHIP:GEOPOSITION:LAT,
         "LONGITUDE", SHIP:GEOPOSITION:LNG,
-        "POSITION_X", SHIP:POSITION:X,
-        "POSITION_Y", SHIP:POSITION:Y,
-        "POSITION_Z", SHIP:POSITION:Z,
         "VELOCITY", velocity_vector:MAG,
-        "VELOCITY_X", velocity_vector:X,
-        "VELOCITY_Y", velocity_vector:Y,
-        "VELOCITY_Z", velocity_vector:Z,
         "VERTICAL_VELOCITY", SHIP:VERTICALSPEED,
-        "TARGET_HEADING", TARGET_HEADING,
-        "MEASURED_HEADING", SHIP:HEADING,
+        "AIR_RELATIVE_VELOCITY", air_speed,
+        "TOTAL_THRUST", MEASURED_THRUST,
+        "AIR_DENSITY", air_density,
+        "DRAG_COEF", _cd,
         "TARGET_PITCH", TARGET_PITCH,
         "MEASURED_PITCH", MEASURED_PITCH,
-        "TARGET_ROLL", TARGET_ROLL,
-        "MEASURED_ROLL", MEASURED_ROLL,
-        "THROTTLE_COMMAND", throttle,
-        "THROTTLE_ACTUAL", throttle,
-        "TOTAL_THRUST", MEASURED_THRUST,
-        "THRUST_X", approximate_thrust_vector:X,
-        "THRUST_Y", approximate_thrust_vector:Y,
-        "THRUST_Z", approximate_thrust_vector:Z,
+        "STAGE_FUEL_REMAINING", getStageFuelMass(),
         "VESSEL_MASS", SHIP:MASS,
-        "CURRENT_STAGE", STAGE:NUMBER,
-        "ACTIVE_ENGINE_COUNT", active_engine_count,
-        "STAGE_DELTA_V", STAGE:DELTAV:CURRENT,
-        "APOAPSIS", SHIP:APOAPSIS,
-        "PERIAPSIS", SHIP:PERIAPSIS,
-        "SEMIMAJOR_AXIS", SHIP:ORBIT:SEMIMAJORAXIS,
-        "ECCENTRICITY", SHIP:ORBIT:ECCENTRICITY,
-        "INCLINATION", SHIP:ORBIT:INCLINATION,
-        "RAAN", SHIP:ORBIT:LAN,
-        "ARG_OF_PERIAPSIS", SHIP:ORBIT:ARGUMENTOFPERIAPSIS,
-        "ORBITAL_PERIOD", SHIP:ORBIT:PERIOD,
-        "AIR_DENSITY", air_density,
-        "AIR_RELATIVE_VELOCITY", air_speed,
-        "DYNAMIC_PRESSURE", dynamic_pressure_pa,
         "GRAVITY_MAGNITUDE", SHIP:BODY:MU
-            / ((SHIP:ALTITUDE + SHIP:BODY:RADIUS) ^ 2)
     ).
     
     WriteTelemetrySample(sample).

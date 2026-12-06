@@ -703,6 +703,7 @@ class GravityTurnOptimizer:
         
         Returns: list of (altitude, pitch, velocity) tuples
         """
+        telemetry_file = open("../logs/simulated_telemetry.csv", mode='w', newline='', encoding='utf-8')
         rocket_copy = Rocket(
             mi=self.rocket.mi,
             mf=self.rocket.mf,
@@ -735,8 +736,9 @@ class GravityTurnOptimizer:
             
             altitude_velocity_pairs.append((altitude, pitch, velocity))
             
-            rocket_copy.rocket_update(throttle, pitch, dt)
+            rocket_copy.rocket_update(throttle, pitch, dt, time_elapsed, telemetry_file)
             time_elapsed += dt
+        telemetry_file.close()
         
         return altitude_velocity_pairs
     
@@ -850,7 +852,7 @@ if __name__ == '__main__':
     )
     
     print(f"Optimization converged: {conv_info['success']}")
-    print(f"Final fuel cost (Initial: {fuel_cost:.2f} kg)")
+    print(f"Final fuel cost: {fuel_cost:.2f} kg")
     print(f"  - In Atmosphere: {optimizer.final_atm_fuel:.2f} kg")
     print(f"  - Orbit corrections: {optimizer.final_post_fuel:.2f} kg")
     print(f"Optimal pitch_end_alt: {conv_info['pitch_end_alt']:.2f} m")

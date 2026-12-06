@@ -26,9 +26,8 @@ FUNCTION CreateTelemetryFile {
         + "-" + PadTwoDigits(stamp:MINUTE)
         + "-" + PadTwoDigits(stamp:SECOND)
         + "_1.csv".
-
-    LOCAL header IS "UT,MET,VESSEL_NAME,GUIDANCE_STATE,WAYPOINT_INDEX,ALTITUDE,LATITUDE,LONGITUDE,POSITION_X,POSITION_Y,POSITION_Z,VELOCITY,VELOCITY_X,VELOCITY_Y,VELOCITY_Z,VERTICAL_VELOCITY,TARGET_HEADING,MEASURED_HEADING,TARGET_PITCH,MEASURED_PITCH,TARGET_ROLL,MEASURED_ROLL,THROTTLE_COMMAND,THROTTLE_ACTUAL,TOTAL_THRUST,THRUST_X,THRUST_Y,THRUST_Z,VESSEL_MASS,CURRENT_STAGE,ACTIVE_ENGINE_COUNT,STAGE_DELTA_V,APOAPSIS,PERIAPSIS,SEMIMAJOR_AXIS,ECCENTRICITY,INCLINATION,RAAN,ARG_OF_PERIAPSIS,ORBITAL_PERIOD,AIR_DENSITY,AIR_RELATIVE_VELOCITY,DYNAMIC_PRESSURE,GRAVITY_MAGNITUDE".
-
+    
+    LOCAL header IS "MET,ALTITUDE,LATITUDE,VELOCITY,VERTICAL_VELOCITY,TOTAL_THRUST,AIR_DENSITY,DRAG_COEF,TARGET_PITCH,MEASURED_PITCH,STAGE_FUEL_REMAINING,VESSEL_MASS,GRAVITY_MAGNITUDE".
     LOG header TO TELEMETRY_FILENAME.
 
     SET TELEMETRY_FILE TO OPEN(TELEMETRY_FILENAME).
@@ -45,23 +44,11 @@ FUNCTION WriteTelemetrySample {
         RETURN.
     }
 
-    LOCAL line IS sample["UT"] + "," + sample["MET"] + "," + sample["VESSEL_NAME"] + "," + sample["GUIDANCE_STATE"] + "," + sample["WAYPOINT_INDEX"].
-
-    SET line TO line + "," + sample["ALTITUDE"] + "," + sample["LATITUDE"] + "," + sample["LONGITUDE"].
-    SET line TO line + "," + sample["POSITION_X"] + "," + sample["POSITION_Y"] + "," + sample["POSITION_Z"].
-    SET line TO line + "," + sample["VELOCITY"] + "," + sample["VELOCITY_X"] + "," + sample["VELOCITY_Y"] + "," + sample["VELOCITY_Z"].
+    LOCAL line IS sample["MET"] + "," + sample["ALTITUDE"] + "," + sample["LATITUDE"] + "," + sample["VELOCITY"].
     SET line TO line + "," + sample["VERTICAL_VELOCITY"].
-    SET line TO line + "," + sample["TARGET_HEADING"] + "," + sample["MEASURED_HEADING"].
+    SET line TO line + "," + sample["TOTAL_THRUST"] + "," + sample["AIR_DENSITY"] + "," + sample["DRAG_COEF"].
     SET line TO line + "," + sample["TARGET_PITCH"] + "," + sample["MEASURED_PITCH"].
-    SET line TO line + "," + sample["TARGET_ROLL"] + "," + sample["MEASURED_ROLL"].
-    SET line TO line + "," + sample["THROTTLE_COMMAND"] + "," + sample["THROTTLE_ACTUAL"].
-    SET line TO line + "," + sample["TOTAL_THRUST"] + "," + sample["THRUST_X"] + "," + sample["THRUST_Y"] + "," + sample["THRUST_Z"].
-    SET line TO line + "," + sample["VESSEL_MASS"] + "," + sample["CURRENT_STAGE"] + "," + sample["ACTIVE_ENGINE_COUNT"].
-    SET line TO line + "," + sample["STAGE_DELTA_V"] + "," + sample["APOAPSIS"] + "," + sample["PERIAPSIS"].
-    SET line TO line + "," + sample["SEMIMAJOR_AXIS"] + "," + sample["ECCENTRICITY"].
-    SET line TO line + "," + sample["INCLINATION"] + "," + sample["RAAN"] + "," + sample["ARG_OF_PERIAPSIS"].
-    SET line TO line + "," + sample["ORBITAL_PERIOD"].
-    SET line TO line + "," + sample["AIR_DENSITY"] + "," + sample["AIR_RELATIVE_VELOCITY"] + "," + sample["DYNAMIC_PRESSURE"].
+    SET line TO line + "," + sample["STAGE_FUEL_REMAINING"] + "," + sample["VESSEL_MASS"].
     SET line TO line + "," + sample["GRAVITY_MAGNITUDE"].
 
     TELEMETRY_FILE:WRITELN(line).

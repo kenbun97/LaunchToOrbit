@@ -84,6 +84,7 @@ FUNCTION UI_ABORT {
 
     SET ui_abort_requested TO TRUE.
     SET ui_status TO "ABORT REQUESTED".
+    ui_gui:HIDE().
 }
 
 FUNCTION UI_RESET {

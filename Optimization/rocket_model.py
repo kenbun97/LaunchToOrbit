@@ -268,7 +268,7 @@ class Rocket:
         self.att_dot = change / dt
         return
 
-    def rocket_update(self, throt, attitude_inp, dt, Cd=0.19):
+    def rocket_update(self, throt, attitude_inp, dt, Cd=0.19, time_elapsed=0, telemetry_file=None):
         """
         Advance rocket simulation by dt seconds.
 
@@ -374,6 +374,8 @@ class Rocket:
         self.v1_list.append(self.vel[1])
         self.thrust_list.append(T)
         self.pitch_list.append(self.att)
+        if time_elapsed > 0 and telemetry_file:
+            telemetry_file.write(f"{time_elapsed},{self.pos[0] - self.planet_radius},{v_rel_mag},{self.vel[0]},{self.vel[1]},{T},{dens},{Cd},{self.att},{propellant_remaining},{self.mass}\n")
         return
 
     def rocket_simulate(self, waypoint_list, burn_calculator, dt=1.0, max_time=3600.0):
