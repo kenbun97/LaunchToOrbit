@@ -1,8 +1,18 @@
+import os
 import numpy as np
 import json
 from scipy.optimize import minimize, differential_evolution
-from rocket_model import Engine, Rocket, validate_pitch_rate_constraint
+from rocket_model import (Engine, Rocket, open_telemetry_file,
+                          validate_pitch_rate_constraint)
 from planet_model import Atmosphere, Planet
+
+
+# Resolved against this file, not the shell's working directory, so the
+# simulated log always lands in the repository's logs/ directory.
+DEFAULT_TELEMETRY_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    os.pardir, 'logs', 'simulated_telemetry.csv'
+)
 
 
 # kOS's READJSON is not a general JSON parser. It only reads back the dump
@@ -697,49 +707,64 @@ class GravityTurnOptimizer:
 
         return optimal_waypoints, optimal_fuel_cost, convergence_info
 
-    def re_simulate_trajectory(self, waypoints):
+    def re_simulate_trajectory(self, waypoints, telemetry_path=DEFAULT_TELEMETRY_PATH):
         """
         Re-simulate trajectory with optimized waypoints to extract velocities.
-        
+
+        A simulated telemetry CSV is written to telemetry_path; pass None to
+        skip it.
+
         Returns: list of (altitude, pitch, velocity) tuples
         """
-        telemetry_file = open("../logs/simulated_telemetry.csv", mode='w', newline='', encoding='utf-8')
+        # self.rocket holds the state left behind by the last simulation, which
+        # is above the atmosphere. Start the copy from launch conditions
+        # instead, matching the reset that rocket_simulate performs.
+        launch_radius = self.rocket.planet_radius
         rocket_copy = Rocket(
             mi=self.rocket.mi,
             mf=self.rocket.mf,
             A=self.rocket.A,
             planet=self.planet,
             mu=self.rocket.mu,
-            pos=self.rocket.pos.copy(),
-            vel=self.rocket.vel.copy(),
-            att=self.rocket.att,
+            pos=[launch_radius, 0.0],
+            vel=[0.0, self.planet.atmospheric_velocity(launch_radius)],
+            att=90,
             max_att_rate=self.rocket.max_att_rate,
             waypoint_list=waypoints,
             engine_objs=self.rocket.engine_objs,
             q_limit=self.rocket.q_limit,
             throttle_floor=self.rocket.throttle_floor
         )
-        
+
         altitude_velocity_pairs = []
         time_elapsed = 0.0
         max_time = 3600.0
         dt = 1.0
-        
-        while time_elapsed < max_time:
-            altitude = rocket_copy.pos[0] - rocket_copy.planet_radius
-            
-            if altitude > self.atm_height:
-                break
-            
-            velocity = np.linalg.norm(rocket_copy.vel)
-            pitch, throttle = rocket_copy.interpolate_waypoint(altitude)
-            
-            altitude_velocity_pairs.append((altitude, pitch, velocity))
-            
-            rocket_copy.rocket_update(throttle, pitch, dt, time_elapsed, telemetry_file)
-            time_elapsed += dt
-        telemetry_file.close()
-        
+
+        telemetry_file = (open_telemetry_file(telemetry_path)
+                          if telemetry_path else None)
+        try:
+            while time_elapsed < max_time:
+                altitude = rocket_copy.pos[0] - rocket_copy.planet_radius
+
+                if altitude > self.atm_height:
+                    break
+
+                velocity = np.linalg.norm(rocket_copy.vel)
+                pitch, throttle = rocket_copy.interpolate_waypoint(altitude)
+
+                altitude_velocity_pairs.append((altitude, pitch, velocity))
+
+                rocket_copy.rocket_update(
+                    throttle, pitch, dt,
+                    time_elapsed=time_elapsed,
+                    telemetry_file=telemetry_file
+                )
+                time_elapsed += dt
+        finally:
+            if telemetry_file:
+                telemetry_file.close()
+
         return altitude_velocity_pairs
     
     def export_to_json(self, waypoints, altitude_velocity_pairs, output_path, 

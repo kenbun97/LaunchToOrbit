@@ -1,5 +1,31 @@
+import os
 import numpy as np
-from math import sin, cos, radians
+from math import sin, cos, degrees, radians
+
+
+# Columns match the in-game telemetry written by autopilot/telemetry/logging.ks
+# so a simulated run and a flown run can be plotted with the same column names.
+# Thrust, fuel and mass use kOS units (kN and tonnes) for the same reason.
+TELEMETRY_HEADER = (
+    "MET,ALTITUDE,LATITUDE,VELOCITY,VERTICAL_VELOCITY,TOTAL_THRUST,"
+    "AIR_DENSITY,DRAG_COEF,TARGET_PITCH,MEASURED_PITCH,"
+    "STAGE_FUEL_REMAINING,VESSEL_MASS,GRAVITY_MAGNITUDE"
+)
+
+
+def open_telemetry_file(path):
+    """
+    Open a simulated-telemetry CSV for writing and emit the header row.
+
+    The log directory is created if it does not exist; without the header the
+    file cannot be read back by csv.DictReader.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+
+    handle = open(path, mode='w', newline='', encoding='utf-8')
+    handle.write(TELEMETRY_HEADER + "\n")
+    return handle
 
 
 class Engine:
@@ -268,15 +294,17 @@ class Rocket:
         self.att_dot = change / dt
         return
 
-    def rocket_update(self, throt, attitude_inp, dt, Cd=0.19, time_elapsed=0, telemetry_file=None):
+    def rocket_update(self, throt, attitude_inp, dt, Cd=0.19, time_elapsed=0.0, telemetry_file=None):
         """
         Advance rocket simulation by dt seconds.
 
         Inputs:
-            throt       : throttle, 0 to 1
-            attitude_inp: desired attitude, degrees
-            dt          : timestep, seconds
-            Cd          : drag coefficient
+            throt         : throttle, 0 to 1
+            attitude_inp  : desired attitude, degrees
+            dt            : timestep, seconds
+            Cd            : drag coefficient
+            time_elapsed  : mission elapsed time at the start of the step, s
+            telemetry_file: optional open file for a simulated telemetry row
         """
 
         if dt <= 0:
@@ -374,8 +402,50 @@ class Rocket:
         self.v1_list.append(self.vel[1])
         self.thrust_list.append(T)
         self.pitch_list.append(self.att)
-        if time_elapsed > 0 and telemetry_file:
-            telemetry_file.write(f"{time_elapsed},{self.pos[0] - self.planet_radius},{v_rel_mag},{self.vel[0]},{self.vel[1]},{T},{dens},{Cd},{self.att},{propellant_remaining},{self.mass}\n")
+
+        if telemetry_file:
+            # The row describes the state after the step, so it is stamped at
+            # the end of the step and the propellant is re-read post-burn.
+            self.write_telemetry_row(
+                telemetry_file,
+                time_elapsed + dt,
+                target_pitch=attitude_inp,
+                thrust=T,
+                density=dens,
+                Cd=Cd
+            )
+        return
+
+    def write_telemetry_row(self, telemetry_file, met, target_pitch, thrust,
+                            density, Cd):
+        """
+        Append one simulated telemetry sample in the same CSV layout the
+        in-game logger writes (see autopilot/telemetry/logging.ks).
+
+        kOS units are used so simulated and flown logs overlay directly:
+        thrust in kN, masses in tonnes. The 2D model has no latitude, so the
+        downrange angle is reported in that column.
+        """
+        altitude = self.pos[0] - self.planet_radius
+        propellant_remaining = max(self.mass - self.mf[self.stage], 0.0)
+
+        fields = (
+            met,
+            altitude,
+            degrees(self.pos[1]),
+            np.linalg.norm(self.vel),
+            self.vel[0],
+            thrust / 1000.0,
+            density,
+            Cd,
+            target_pitch,
+            self.att,
+            propellant_remaining / 1000.0,
+            self.mass / 1000.0,
+            self.mu / self.pos[0] ** 2
+        )
+
+        telemetry_file.write(",".join(f"{value:.6f}" for value in fields) + "\n")
         return
 
     def rocket_simulate(self, waypoint_list, burn_calculator, dt=1.0, max_time=3600.0):
