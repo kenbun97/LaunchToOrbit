@@ -440,8 +440,8 @@ class Rocket:
             Cd,
             target_pitch,
             self.att,
-            propellant_remaining / 1000.0,
-            self.mass / 1000.0,
+            propellant_remaining,
+            self.mass,
             self.mu / self.pos[0] ** 2
         )
 

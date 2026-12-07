@@ -87,7 +87,7 @@ FUNCTION CollectTelemetrySample {
         "TARGET_PITCH", TARGET_PITCH,
         "MEASURED_PITCH", MEASURED_PITCH,
         "STAGE_FUEL_REMAINING", getStageFuelMass(),
-        "VESSEL_MASS", SHIP:MASS,
+        "VESSEL_MASS", SHIP:MASS * 1000,
         "GRAVITY_MAGNITUDE", SHIP:BODY:MU
     ).
     
