@@ -117,7 +117,7 @@ class Rocket:
     All quantities use SI units.
     """
 
-    def __init__(self,mi,mf,A,planet,mu,pos=None,vel=None,att=90,max_att_rate=10,waypoint_list=None,engine_objs=None,q_limit=0.0,throttle_floor=0.0):
+    def __init__(self,mi,mf,A,planet,mu,pos=None,vel=None,att=90,max_att_rate=10,waypoint_list=None,engine_objs=None):
         # Stage information
         self.mi = np.asarray(mi, dtype=float)
         self.mf = np.asarray(mf, dtype=float)
@@ -138,12 +138,6 @@ class Rocket:
         # Waypoint list for interpolation
         self.waypoint_list = waypoint_list if waypoint_list is not None else []
 
-        # Dynamic-pressure throttle limiter. q_limit <= 0 disables it, which
-        # reproduces the previous behaviour exactly.
-        self.q_limit = float(q_limit)
-        self.throttle_floor = float(throttle_floor)
-        self.last_simulation_max_q = 0.0
-        
         self.last_simulation_fuel_in_atm = 0.0
         self.last_simulation_fuel_post = 0.0
         self.last_simulation_apoapsis = 0.0
@@ -255,30 +249,7 @@ class Rocket:
         v_rel = np.array([self.vel[0], self.vel[1] - v_atm])
         return 0.5 * dens * float(v_rel @ v_rel)
 
-    def apply_q_limit(self, throt):
-        """
-        Throttle back to hold dynamic pressure near q_limit.
 
-        The commanded throttle is scaled by q_limit / q whenever q exceeds the
-        limit, which is the usual first-order correction: thrust is reduced in
-        proportion to the overshoot rather than cut outright.
-
-        throttle_floor bounds how far the limiter may throttle down, so the
-        vehicle cannot be left with too little thrust to keep climbing. The
-        limiter only ever reduces throttle: a commanded zero stays zero, and
-        the floor never raises throttle above what was commanded.
-        """
-        if self.q_limit <= 0 or throt <= 0:
-            return throt
-
-        q = self.dynamic_pressure()
-
-        if q <= self.q_limit:
-            return throt
-
-        limited = throt * (self.q_limit / q)
-
-        return max(limited, min(self.throttle_floor, throt))
 
     def update_attitude(self, attitude_inp, dt):
         """
@@ -324,8 +295,6 @@ class Rocket:
         # Hold dynamic pressure down. This is evaluated on the pre-step state,
         # the same state the commanded throttle applies to.
         q = self.dynamic_pressure()
-        self.last_simulation_max_q = max(self.last_simulation_max_q, q)
-        throt = self.apply_q_limit(throt)
 
         # Update attitude
         self.update_attitude(attitude_inp, dt)

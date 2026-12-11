@@ -338,49 +338,24 @@ def generate_waypoints(pitch_end_alt, throttle_cutoff_alt, power,
 
 class GravityTurnOptimizer:
     """
-    Optimizes a gravity-turn trajectory over five scalar parameters:
+    Optimizes a gravity-turn trajectory over three scalar parameters:
 
         x[0] = pitch_end_alt       altitude where pitch reaches 0 deg (m)
         x[1] = throttle_cutoff_alt altitude where the engine is cut (m)
         x[2] = power               pitch-law exponent, >= 1
-        x[3] = q_limit             dynamic-pressure throttle limit (Pa)
-        x[4] = throttle_floor      lower bound the limiter may throttle to
-
-    The last two parameters exist because the step throttle law on its own
-    gives the optimizer only one way to trade drag against gravity losses:
-    move the cutoff altitude. That leaves the vehicle at full thrust through
-    max-Q, where the drag loss is largest. Letting the optimizer throttle back
-    through the dense layer is what actually reduces fuel; see
-    NOTES_fuel_reduction.md for the loss budget this was derived from.
 
     All are optimized in normalized units (see PARAM_SCALE) so that
     Nelder-Mead's simplex steps and tolerances are meaningful. Working
     directly in metres makes the default tolerances either useless or
-    unreachable. power and throttle_floor are already O(1), so their scale
-    is 1.
+    unreachable. power is already O(1), so its scale is 1.
     """
 
-    PARAM_SCALE = np.array([1.0e4, 1.0e4, 1.0, 1.0e4, 1.0])
+    PARAM_SCALE = np.array([1.0e4, 1.0e4, 1.0])
 
     MIN_POWER = 1.0
     MAX_POWER = 10.0
 
-    # A q_limit at or above this is never binding on a Kerbin ascent, so the
-    # upper end of the range is equivalent to having no limiter at all. This
-    # keeps the previous behaviour reachable by the optimizer.
-    MAX_Q_LIMIT = 200000.0
 
-    # The limiter must not be able to throttle the vehicle down so far that it
-    # cannot climb out of the lower atmosphere.
-    MIN_THROTTLE_FLOOR = 0.1
-    MAX_THROTTLE_FLOOR = 1.0
-
-    # Starting seed for the limiter when none is supplied. The objective is
-    # multimodal in q_limit, so this matters: seeds with the limiter engaged
-    # converge near 8504 kg, while seeds with it effectively off stall around
-    # 8530 kg.
-    DEFAULT_Q_LIMIT = 50000.0
-    DEFAULT_THROTTLE_FLOOR = 0.25
 
     # The pitch-rate bound below is exact in the continuum limit, so a table
     # sitting on it fails validation on floating-point noise alone.
@@ -420,8 +395,6 @@ class GravityTurnOptimizer:
             (self.min_pitch_end_alt, 200000.0),
             (0.0, self.max_waypoint_alt),
             (self.MIN_POWER, self.MAX_POWER),
-            (0.0, self.MAX_Q_LIMIT),
-            (self.MIN_THROTTLE_FLOOR, self.MAX_THROTTLE_FLOOR),
         ]
 
         self.iteration_count = 0
@@ -471,16 +444,7 @@ class GravityTurnOptimizer:
 
         return clipped
 
-    def apply_params_to_rocket(self, params):
-        """
-        Push the limiter parameters onto the rocket before a simulation.
 
-        The pitch and cutoff parameters are carried by the waypoint table; the
-        limiter is a property of the vehicle's throttle control, so it is set
-        here rather than baked into the table.
-        """
-        self.rocket.q_limit = float(params[3])
-        self.rocket.throttle_floor = float(params[4])
 
     def _load_or_create_initial_state(self, output_file):
         """
@@ -502,38 +466,21 @@ class GravityTurnOptimizer:
                 # Files written before power was optimized have no entry for
                 # it; the linear law they describe is power = 1.
                 power = params.get('power', self.MIN_POWER)
-                # Files written before the limiter existed have no entry for
-                # it. Seeding those with an already-engaged limit rather than
-                # the unlimited ascent they describe is deliberate: starting
-                # from a non-binding q_limit leaves Nelder-Mead in the basin
-                # where the limiter does nothing, and it converges ~26 kg
-                # worse than starting with the limiter engaged. The default
-                # here is a search seed, not a claim about the stored run.
-                q_limit = params.get('q_limit', self.DEFAULT_Q_LIMIT)
-                throttle_floor = params.get('throttle_floor',
-                                            self.DEFAULT_THROTTLE_FLOOR)
 
                 if pitch_end_alt is not None and throttle_cutoff_alt is not None:
                     print(f"Loaded initial state from {output_file}")
                     return self.clip_params(
-                        [pitch_end_alt, throttle_cutoff_alt, power,
-                         q_limit, throttle_floor]
+                        [pitch_end_alt, throttle_cutoff_alt, power]
                     )
             except Exception as e:
                 print(f"Could not load {output_file}: {e}. "
                       f"Using default initial state.")
 
-        return self.clip_params([60000.0, 50000.0, 1.0,
-                                 self.DEFAULT_Q_LIMIT,
-                                 self.DEFAULT_THROTTLE_FLOOR])
+        return self.clip_params([60000.0, 50000.0, 1.0])
 
     def build_waypoints(self, params):
         """
         Convert the physical parameters into a waypoint list.
-
-        Only the pitch and cutoff parameters shape the table. The limiter
-        parameters act on the throttle at simulation time, so they are applied
-        to the rocket instead (see apply_params_to_rocket).
 
         Returns: list of (altitude, pitch, throttle) tuples
         """
@@ -553,9 +500,8 @@ class GravityTurnOptimizer:
         Evaluate fuel cost of a trajectory.
 
         Args:
-            x: normalized 5-element parameter vector
-               [pitch_end_alt, throttle_cutoff_alt, power,
-                q_limit, throttle_floor]
+            x: normalized 3-element parameter vector
+               [pitch_end_alt, throttle_cutoff_alt, power]
 
         Returns: fuel cost (kg) or penalty if constraints violated
         """
@@ -576,8 +522,6 @@ class GravityTurnOptimizer:
             return 1e8
 
         try:
-            self.apply_params_to_rocket(params)
-
             total_fuel, success = self.rocket.rocket_simulate(
                 waypoints, self.burn_calc
             )
@@ -596,13 +540,10 @@ class GravityTurnOptimizer:
                 'pitch_end_alt': float(params[0]),
                 'throttle_cutoff_alt': float(params[1]),
                 'power': float(params[2]),
-                'q_limit': float(params[3]),
-                'throttle_floor': float(params[4]),
                 'fuel_cost': total_fuel,
                 'atm_fuel': fuel_in_atm,
                 'post_fuel': fuel_post,
-                'final_altitude': final_altitude,
-                'max_q': float(self.rocket.last_simulation_max_q)
+                'final_altitude': final_altitude
             })
 
             self.final_atm_fuel = fuel_in_atm
@@ -610,7 +551,6 @@ class GravityTurnOptimizer:
             self.final_apoapsis = apoapsis
             self.final_periapsis = periapsis
             self.final_params = params
-            self.final_max_q = float(self.rocket.last_simulation_max_q)
 
             return total_fuel
 
@@ -693,17 +633,10 @@ class GravityTurnOptimizer:
             'pitch_end_alt': float(optimal_params[0]),
             'throttle_cutoff_alt': float(optimal_params[1]),
             'power': float(optimal_params[2]),
-            'q_limit': float(optimal_params[3]),
-            'throttle_floor': float(optimal_params[4]),
             'message': str(result.message) if hasattr(result, 'message') else 'N/A'
         }
 
         self.final_params = optimal_params
-
-        # Leave the rocket configured with the winning limiter so that any
-        # re-simulation by the caller reproduces the reported trajectory
-        # rather than whichever candidate the optimizer happened to try last.
-        self.apply_params_to_rocket(optimal_params)
 
         return optimal_waypoints, optimal_fuel_cost, convergence_info
 
@@ -731,9 +664,7 @@ class GravityTurnOptimizer:
             att=90,
             max_att_rate=self.rocket.max_att_rate,
             waypoint_list=waypoints,
-            engine_objs=self.rocket.engine_objs,
-            q_limit=self.rocket.q_limit,
-            throttle_floor=self.rocket.throttle_floor
+            engine_objs=self.rocket.engine_objs
         )
 
         altitude_velocity_pairs = []
@@ -794,11 +725,7 @@ class GravityTurnOptimizer:
                 'throttle_cutoff_alt': (float(self.final_params[1])
                                         if self.final_params is not None else None),
                 'power': (float(self.final_params[2])
-                          if self.final_params is not None else None),
-                'q_limit': (float(self.final_params[3])
-                            if self.final_params is not None else None),
-                'throttle_floor': (float(self.final_params[4])
-                                   if self.final_params is not None else None)
+                          if self.final_params is not None else None)
             },
             'waypoints_throttle_input': [
                 {'altitude': alt, 'pitch': pitch, 'throttle': throt}
@@ -883,9 +810,6 @@ if __name__ == '__main__':
     print(f"Optimal pitch_end_alt: {conv_info['pitch_end_alt']:.2f} m")
     print(f"Optimal throttle_cutoff_alt: {conv_info['throttle_cutoff_alt']:.2f} m")
     print(f"Optimal power: {conv_info['power']:.4f}")
-    print(f"Optimal q_limit: {conv_info['q_limit']/1000:.2f} kPa")
-    print(f"Optimal throttle_floor: {conv_info['throttle_floor']:.4f}")
-    print(f"Max dynamic pressure: {optimizer.final_max_q/1000:.2f} kPa")
     print(f"Final apoapsis: {optimizer.final_apoapsis:.2f} m")
     print(f"Final periapsis: {optimizer.final_periapsis:.2f} m")
     print(f"Iterations: {conv_info['iterations']}")
