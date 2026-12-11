@@ -50,7 +50,7 @@ FUNCTION UpdateState {
     }
     ELSE IF GUIDANCE_STATE = "GRAVITY_TURN" {
         // The optimized trajectory ends the ascent burn at this altitude.
-        IF SHIP:ALTITUDE > THROTTLE_CUTOFF_ALTITUDE {
+        IF (SHIP:ALTITUDE > THROTTLE_CUTOFF_ALTITUDE) OR (SHIP:APOAPSIS > (DEFAULTS["TARGET_APOAPSIS"]-2000)) {
             StateTransition("COAST_TO_APOAPSIS").
         }
     }

@@ -302,6 +302,11 @@ class Rocket:
         # Current engine
         engine_obj = self.engine_objs[self.stage] if self.engine_objs else None
 
+        # Prevent rocket from climbing over Apoapsis
+        apoapsis, _, _ = self.calculate_orbital_elements(self.pos[0])
+        if(apoapsis > 100000):
+            throt = 0
+
         # Calculate thrust
         if engine_obj is None:
             T, mdot, ve = 0.0, 0.0, 0.0

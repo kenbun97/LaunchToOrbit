@@ -609,8 +609,6 @@ class GravityTurnOptimizer:
             'pitch_end_alt': float(optimal_params[0]),
             'throttle_cutoff_alt': float(optimal_params[1]),
             'power': float(optimal_params[2]),
-            'q_limit': float(optimal_params[3]),
-            'throttle_floor': float(optimal_params[4]),
             'message': str(result['message']) if hasattr(result, 'message') else 'N/A'
         }
 
@@ -869,6 +867,20 @@ if __name__ == '__main__':
         target_periapsis=100000,
         target_apoapsis=100000
     )
+
+    baseline_waypoints = generate_waypoints(70000.0, 70000.0, 1.0)
+    altitude_velocity_pairs = optimizer.re_simulate_trajectory(baseline_waypoints)
+    optimizer.export_to_json(
+        baseline_waypoints,
+        altitude_velocity_pairs,
+        'baseline.json',
+        metadata={
+            'target_periapsis': 100000,
+            'target_apoapsis': 100000,
+            'optimizer_method': 'Nelder-Mead',
+            'final_fuel_cost_kg': 0
+        }
+    )
     
     optimal_waypoints, fuel_cost, conv_info = optimizer.run_optimization(
         method='Nelder-Mead',
@@ -904,20 +916,3 @@ if __name__ == '__main__':
     print("Trajectory exported to trajectory_output.json")
 
     rocket.rocket_simulate(optimal_waypoints, optimizer.burn_calc)
-
-    t = rocket.t_list
-    n = len(t)
-    series = [
-        (rocket.r_list[:n], "Altitude vs Time", "Altitude (m)"),
-        (rocket.pitch_list[:n], "Pitch vs Time", "Pitch (deg)"),
-        (rocket.thrust_list[:n], "Thrust vs Time", "Thrust (N)")
-    ]
-    for data, title, ylabel in series:
-        plt.figure()
-        plt.plot(t, data)
-        plt.title(title)
-        plt.xlabel("Time (s)")
-        plt.ylabel(ylabel)
-        plt.grid(True)
-
-    plt.show()
