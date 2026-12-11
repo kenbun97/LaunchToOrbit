@@ -7,11 +7,10 @@ from math import sin, cos, degrees, radians
 # so a simulated run and a flown run can be plotted with the same column names.
 # Thrust, fuel and mass use kOS units (kN and tonnes) for the same reason.
 TELEMETRY_HEADER = (
-    "MET,ALTITUDE,LATITUDE,VELOCITY,VERTICAL_VELOCITY,TOTAL_THRUST,"
-    "AIR_DENSITY,DRAG_COEF,TARGET_PITCH,MEASURED_PITCH,"
+    "MET,ALTITUDE,LATITUDE,VELOCITY,VERTICAL_VELOCITY,AIR_RELATIVE_VELOCITY,THROTTLE,TOTAL_THRUST,"
+    "PRESSURE,DYNAMIC_PRESSURE,DENSITY,DRAG_COEF,AREA,TARGET_PITCH,MEASURED_PITCH,"
     "STAGE_FUEL_REMAINING,VESSEL_MASS,GRAVITY_MAGNITUDE"
 )
-
 
 def open_telemetry_file(path):
     """
@@ -265,7 +264,7 @@ class Rocket:
         self.att_dot = change / dt
         return
 
-    def rocket_update(self, throt, attitude_inp, dt, Cd=0.19, time_elapsed=0.0, telemetry_file=None):
+    def rocket_update(self, throt, attitude_inp, dt, Cd=0.20, time_elapsed=0.0, telemetry_file=None):
         """
         Advance rocket simulation by dt seconds.
 
@@ -326,9 +325,11 @@ class Rocket:
         # Relative velocity to atmosphere
         v_rel = np.array([self.vel[0], self.vel[1] - v_atm])
         v_rel_mag = np.linalg.norm(v_rel)
+        v_rel_hat = v_rel / v_rel_mag if v_rel_mag > 0 else np.array([0, 0])
 
         # Drag force
-        D = (-0.5 * dens * Cd * self.A[self.stage] * v_rel_mag * v_rel)
+        dyn_p = 0.5 * dens * v_rel_mag**2
+        D = (-dyn_p * Cd * self.A[self.stage] * v_rel_hat)
         # Gravity (radially inward)
         G = np.array([-self.mu * self.mass / self.pos[0]**2, 0])
 
@@ -379,14 +380,19 @@ class Rocket:
                 telemetry_file,
                 time_elapsed + dt,
                 target_pitch=attitude_inp,
+                air_vel=v_rel_mag,
+                throttle=throt,
                 thrust=T,
-                density=dens,
-                Cd=Cd
+                press=press / 1000.0,
+                dynamic_pressure=dyn_p / 1000.0,
+                density=dens / 1000.0,
+                Cd=Cd,
+                area=self.A[self.stage]
             )
         return
 
-    def write_telemetry_row(self, telemetry_file, met, target_pitch, thrust,
-                            density, Cd):
+    def write_telemetry_row(self, telemetry_file, met, target_pitch, air_vel, throttle, thrust,
+                            press, dynamic_pressure, density, Cd, area):
         """
         Append one simulated telemetry sample in the same CSV layout the
         in-game logger writes (see autopilot/telemetry/logging.ks).
@@ -404,13 +410,18 @@ class Rocket:
             degrees(self.pos[1]),
             np.linalg.norm(self.vel),
             self.vel[0],
+            air_vel,
+            throttle,
             thrust / 1000.0,
+            press,
+            dynamic_pressure,
             density,
             Cd,
+            area,
             target_pitch,
             self.att,
-            propellant_remaining / 1000.0,
-            self.mass / 1000.0,
+            propellant_remaining,
+            self.mass,
             self.mu / self.pos[0] ** 2
         )
 

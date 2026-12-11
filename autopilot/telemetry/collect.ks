@@ -56,22 +56,14 @@ FUNCTION CollectTelemetrySample {
 
     // Stock KSP: atmosphere rotates with the surface and has no wind.
     LOCAL air_speed IS SHIP:VELOCITY:SURFACE:MAG.
-    LOCAL dynamic_pressure_pa IS SHIP:Q * 101325.
 
-    // Infer density from q = 0.5 * rho * v^2.
-    // At zero speed, q cannot tell us the density: use -1 as "unknown".
-    LOCAL air_density IS -1.
-    IF air_speed > 0.001 {
-        SET air_density TO 2 * dynamic_pressure_pa / (air_speed ^ 2).
-    }
+    LOCAL air_density IS (SHIP:SENSORS:PRES * BODY:ATM:MOLARMASS) / (CONSTANT:IDEALGAS * SHIP:SENSORS:TEMP).
 
     // Ferram Mod
     LOCAL _cd TO 0.
     IF ADDONS:FAR:AVAILABLE {
         SET _cd TO ADDONS:FAR:DRAGCOEF.
     }.
-
-    LOCAL approximate_thrust_vector IS forward_vector * MEASURED_THRUST.
 
     LOCAL sample IS LEXICON(
         "MET", MISSIONTIME,
@@ -81,14 +73,19 @@ FUNCTION CollectTelemetrySample {
         "VELOCITY", velocity_vector:MAG,
         "VERTICAL_VELOCITY", SHIP:VERTICALSPEED,
         "AIR_RELATIVE_VELOCITY", air_speed,
+        "THROTTLE", throttle,
         "TOTAL_THRUST", MEASURED_THRUST,
-        "AIR_DENSITY", air_density,
+        "PRESSURE", SHIP:SENSORS:PRES,
+        "DYNAMIC_PRESS", SHIP:Q * 101.325,
+        "TEMPERATURE", SHIP:SENSORS:TEMP,
+        "DENSITY", air_density,
         "DRAG_COEF", _cd,
+        "AREA", ADDONS:FAR:REFAREA,
         "TARGET_PITCH", TARGET_PITCH,
         "MEASURED_PITCH", MEASURED_PITCH,
         "STAGE_FUEL_REMAINING", getStageFuelMass(),
-        "VESSEL_MASS", SHIP:MASS,
-        "GRAVITY_MAGNITUDE", SHIP:BODY:MU
+        "VESSEL_MASS", SHIP:MASS * 1000,
+        "GRAVITY_MAGNITUDE", SHIP:SENSORS:GRAV:MAG
     ).
     
     WriteTelemetrySample(sample).

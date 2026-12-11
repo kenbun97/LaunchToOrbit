@@ -1,5 +1,5 @@
 import numpy as np
-from math import pi
+from math import pi, exp
 
 
 class Atmosphere:
@@ -21,11 +21,7 @@ class Atmosphere:
         """
         Atmospheric pressure (Pa).
         """
-        if altitude < 0:
-            altitude = 0
-        if altitude >= self.height:
-            return 0.0
-        return np.interp(altitude,self.pressure_altitudes,self.pressures)
+        return 101325 * exp(-altitude / 5600) if altitude < self.height else 0.0
 
     def density(self, altitude):
         """

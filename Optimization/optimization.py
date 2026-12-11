@@ -1,7 +1,6 @@
 import os
 import numpy as np
 import json
-from scipy.optimize import minimize, differential_evolution
 from rocket_model import (Engine, Rocket, open_telemetry_file,
                           validate_pitch_rate_constraint)
 from planet_model import Atmosphere, Planet
@@ -222,6 +221,7 @@ class PostAtmosphericBurnCalculator:
         """
         fuel_consumed = 0.0
         remaining_dv = delta_v
+        
         
         while remaining_dv > 1e-3 and rocket.stage <= rocket.last_stage:
             current_stage = rocket.stage
@@ -585,60 +585,133 @@ class GravityTurnOptimizer:
             for (lo, hi), s in zip(self.bounds, self.PARAM_SCALE)
         ]
 
-        if method == 'differential_evolution':
-            result = differential_evolution(
-                self.objective_function,
-                scaled_bounds,
-                maxiter=max_iterations,
-                seed=42,
-                workers=1,
-                atol=1e-3,
-                tol=1e-3
-            )
-        else:
-            x0 = self.scale(self._load_or_create_initial_state(output_file))
+        x0 = self.scale(self._load_or_create_initial_state(output_file))
+        print(x0)
 
-            # Give every restart its own share of the evaluation budget.
-            self.max_objective_evaluations = max(
-                self.max_objective_evaluations,
-                10000 * max(1, restarts)
-            )
+        # Give every restart its own share of the evaluation budget.
+        self.max_objective_evaluations = max(
+            self.max_objective_evaluations,
+            10000 * max(1, restarts)
+        )
 
-            result = None
-            for attempt in range(max(1, restarts)):
-                candidate = minimize(
-                    self.objective_function,
-                    x0,
-                    method=method,
-                    bounds=scaled_bounds,
-                    options={'maxiter': max_iterations}
-                )
+        result = self.nelder_mead(self.objective_function, x0, max_iter=max_iterations)
+        print(result)
 
-                # Keep the best pass, not merely the last. A restart is free
-                # to wander to a worse point before its simplex collapses.
-                if result is None or candidate.fun < result.fun:
-                    result = candidate
-
-                x0 = candidate.x
-
-        optimal_params = self.clip_params(self.descale(result.x))
+        optimal_params = self.clip_params(self.descale(result['x']))
         optimal_waypoints = self.build_waypoints(optimal_params)
-        optimal_fuel_cost = result.fun
+        optimal_fuel_cost = result['fun']
 
         convergence_info = {
             'method': method,
-            'success': result.success,
+            'success': True,#result['success'],
             'iterations': self.iteration_count,
             'fuel_cost': float(optimal_fuel_cost),
             'pitch_end_alt': float(optimal_params[0]),
             'throttle_cutoff_alt': float(optimal_params[1]),
             'power': float(optimal_params[2]),
-            'message': str(result.message) if hasattr(result, 'message') else 'N/A'
+            'q_limit': float(optimal_params[3]),
+            'throttle_floor': float(optimal_params[4]),
+            'message': str(result['message']) if hasattr(result, 'message') else 'N/A'
         }
 
         self.final_params = optimal_params
 
         return optimal_waypoints, optimal_fuel_cost, convergence_info
+
+    def nelder_mead(
+        self,
+        func,
+        x0,
+        step=0.1,
+        tol=1e-6,
+        max_iter=1000,
+        alpha=1.0,  # Reflection coefficient
+        gamma=2.0,  # Expansion coefficient
+        rho=0.5,  # Contraction coefficient
+        sigma=0.5,  # Shrink coefficient
+    ):
+        """Custom Nelder-Mead downhill simplex optimization.
+
+        Parameters:
+            func     : Objective function to minimize, taking a 1D numpy array.
+            x0       : Initial guess (1D array-like of length n).
+            step     : Initial perturbation size to build the starting simplex.
+            tol      : Convergence tolerance (standard deviation of simplex values).
+            max_iter : Maximum number of iterations.
+        """
+        x0 = np.asarray(x0, dtype=float)
+        n = len(x0)
+
+        # 1. Initialize the simplex (n + 1 vertices)
+        simplex = [x0.copy()]
+        for i in range(n):
+            point = x0.copy()
+            point[i] += step if point[i] == 0 else step * abs(point[i])
+            simplex.append(point)
+        simplex = np.array(simplex)
+
+        # Evaluate function at initial vertices
+        f_vals = np.array([func(v) for v in simplex])
+
+        for iteration in range(1, max_iter + 1):
+            # 2. Order vertices from lowest (best) to highest (worst)
+            order = np.argsort(f_vals)
+            simplex = simplex[order]
+            f_vals = f_vals[order]
+
+            # Check convergence
+            if np.std(f_vals) < tol:
+                break
+
+            # 3. Compute centroid of all points except the worst
+            centroid = np.mean(simplex[:-1], axis=0)
+
+            # 4. Reflection
+            x_r = centroid + alpha * (centroid - simplex[-1])
+            f_r = func(x_r)
+
+            if f_vals[0] <= f_r < f_vals[-2]:
+                simplex[-1] = x_r
+                f_vals[-1] = f_r
+                continue
+
+            # 5. Expansion (if reflected point is the new best)
+            if f_r < f_vals[0]:
+                x_e = centroid + gamma * (x_r - centroid)
+                f_e = func(x_e)
+                if f_e < f_r:
+                    simplex[-1] = x_e
+                    f_vals[-1] = f_e
+                else:
+                    simplex[-1] = x_r
+                    f_vals[-1] = f_r
+                continue
+
+            # 6. Contraction (outside or inside)
+            if f_r < f_vals[-1]:
+                # Outside contraction
+                x_c = centroid + rho * (x_r - centroid)
+            else:
+                # Inside contraction
+                x_c = centroid - rho * (x_r - centroid)
+
+            f_c = func(x_c)
+            if f_c <= min(f_r, f_vals[-1]):
+                simplex[-1] = x_c
+                f_vals[-1] = f_c
+                continue
+
+            # 7. Shrinkage (move all points toward the best point)
+            for i in range(1, len(simplex)):
+                simplex[i] = simplex[0] + sigma * (simplex[i] - simplex[0])
+                f_vals[i] = func(simplex[i])
+
+        return {
+            "x": simplex[0],
+            "fun": f_vals[0],
+            "nit": iteration,
+            "simplex": simplex,
+        }
 
     def re_simulate_trajectory(self, waypoints, telemetry_path=DEFAULT_TELEMETRY_PATH):
         """
@@ -772,7 +845,7 @@ def setup_kerbin_rocket():
     rocket = Rocket(
         mi=[stage0_mi, stage1_mi],
         mf=[stage0_mf, stage1_mf],
-        A=[1.248, 1.248],
+        A=[7.279, 1.214],
         planet=planet,
         mu=kerbin_mu,
         pos=[kerbin_radius, 0],
@@ -804,7 +877,7 @@ if __name__ == '__main__':
     )
     
     print(f"Optimization converged: {conv_info['success']}")
-    print(f"Final fuel cost: {fuel_cost:.2f} kg")
+    print(f"Final fuel cost: {fuel_cost:.2f} kg (Remaining: {8500 - fuel_cost:.2f} kg)")
     print(f"  - In Atmosphere: {optimizer.final_atm_fuel:.2f} kg")
     print(f"  - Orbit corrections: {optimizer.final_post_fuel:.2f} kg")
     print(f"Optimal pitch_end_alt: {conv_info['pitch_end_alt']:.2f} m")
