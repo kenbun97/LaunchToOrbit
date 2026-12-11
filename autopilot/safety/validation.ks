@@ -1,3 +1,5 @@
+GLOBAL GRAV_SENSOR IS FALSE.
+GLOBAL ACCEL_SENSOR IS FALSE.
 GLOBAL SENSOR_STATUS IS LEXICON(
     "ACCELEROMETER_PRESENT", FALSE,
     "GRAVIOLI_DETECTOR_PRESENT", FALSE,
@@ -9,6 +11,7 @@ FUNCTION ValidateAccelerometer {
         IF part:NAME:CONTAINS("accelerometer") OR part:NAME:CONTAINS("linear") {
             SET SENSOR_STATUS["ACCELEROMETER_PRESENT"] TO TRUE.
             PRINT "Accelerometer found: " + part:NAME.
+            SET ACCEL_SENSOR TO part.
             RETURN TRUE.
         }
     }
@@ -21,6 +24,7 @@ FUNCTION ValidateGravioliDetector {
         IF part:NAME:CONTAINS("gravioli") OR part:NAME:CONTAINS("Gravimeter") {
             SET SENSOR_STATUS["GRAVIOLI_DETECTOR_PRESENT"] TO TRUE.
             PRINT "Gravioli Detector found: " + part:NAME.
+            SET GRAV_SENSOR TO part.
             RETURN TRUE.
         }
     }
